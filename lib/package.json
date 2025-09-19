@@ -1,6 +1,6 @@
 {
   "name": "react-lens-cache",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "🚀 Fine-grained, slice-aware Redux selector with 98% fewer re-renders. Optimize React performance with Redux Toolkit integration. Includes TypeScript definitions.",
   "keywords": [
     "react",
