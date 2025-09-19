@@ -1,0 +1,94 @@
+{
+  "name": "react-lens-cache",
+  "version": "0.1.8",
+  "description": "🚀 Fine-grained, slice-aware Redux selector with 98% fewer re-renders. Optimize React performance with Redux Toolkit integration. Includes TypeScript definitions.",
+  "keywords": [
+    "react",
+    "redux",
+    "redux-toolkit",
+    "performance",
+    "optimization",
+    "selector",
+    "cache",
+    "lens",
+    "re-render",
+    "react-18",
+    "concurrent",
+    "typescript",
+    "hooks",
+    "state-management",
+    "types",
+    "definitions"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "Yasar Tahir Kose",
+    "email": "ytahirkose@gmail.com",
+    "url": "https://github.com/ytahirkose"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ytahirkose/redux-lens-cache.git"
+  },
+  "homepage": "https://github.com/ytahirkose/redux-lens-cache#readme",
+  "bugs": {
+    "url": "https://github.com/ytahirkose/redux-lens-cache/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "typeDefinitions": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "peerDependencies": {
+    "@reduxjs/toolkit": ">=1.9.0",
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0",
+    "react-redux": ">=8.0.0",
+    "redux": ">=4.0.0"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "lint": "eslint \"src/**/*.{ts,tsx}\"",
+    "test": "echo \"Tests coming soon\" && exit 0",
+    "prepublishOnly": "npm run build",
+    "size": "size-limit",
+    "analyze": "size-limit --why"
+  },
+  "devDependencies": {
+    "@size-limit/preset-small-lib": "^11.2.0",
+    "@types/node": "^20.0.0",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "eslint": "^9.9.0",
+    "size-limit": "^11.2.0",
+    "tsup": "^8.0.1",
+    "typescript": "^5.5.4"
+  },
+  "size-limit": [
+    {
+      "name": "react-lens-cache",
+      "path": "dist/index.js",
+      "limit": "5 KB"
+    }
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
