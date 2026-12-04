@@ -1,0 +1,340 @@
+import React, { useState } from 'react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { configureStore, createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { legacy_createStore as createStore } from 'redux';
+import { Provider } from 'react-redux';
+import {
+  applyLensEnhancer,
+  applyRTKLensEnhancer,
+  LensProvider,
+  useLensConfig,
+  useSmartSelector,
+  createTypedSmartSelectorHook,
+  createSmartSelector,
+  dispatchTransition,
+  logLastDirty,
+  shallowEqual,
+  LRU
+} from '../index';
+
+const userSlice = createSlice({
+  name: 'user',
+  initialState: { name: 'Alice', role: 'admin' },
+  reducers: {
+    setName(state, action: PayloadAction<string>) {
+      state.name = action.payload;
+    }
+  }
+});
+
+const cartSlice = createSlice({
+  name: 'cart',
+  initialState: { items: ['book'], count: 1, optional: undefined as string | undefined },
+  reducers: {
+    increment(state) {
+      state.count += 1;
+    },
+    setOptional(state, action: PayloadAction<string | undefined>) {
+      state.optional = action.payload;
+    }
+  }
+});
+
+const itemsSlice = createSlice({
+  name: 'items',
+  initialState: { a: 'Alpha', b: 'Beta' } as Record<string, string>,
+  reducers: {
+    setItem(state, action: PayloadAction<{ id: string; value: string }>) {
+      state[action.payload.id] = action.payload.value;
+    }
+  }
+});
+
+function createTestStore(withEnhancer = true) {
+  return configureStore({
+    reducer: {
+      user: userSlice.reducer,
+      cart: cartSlice.reducer,
+      items: itemsSlice.reducer
+    },
+    ...(withEnhancer
+      ? { enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer()) }
+      : {})
+  });
+}
+
+describe('react-lens-cache', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.env.NODE_ENV = 'test';
+  });
+
+  it('updates synchronously on the very first dispatch (reducer-wrapping fix)', () => {
+    const store = createTestStore(true);
+    function UserName() {
+      const name = useSmartSelector((s: ReturnType<typeof store.getState>) => s.user.name, {
+        slice: 'user'
+      });
+      return <span data-testid="name">{name}</span>;
+    }
+
+    render(
+      <Provider store={store}>
+        <UserName />
+      </Provider>
+    );
+
+    expect(screen.getByTestId('name')).toHaveTextContent('Alice');
+
+    act(() => {
+      store.dispatch(userSlice.actions.setName('Bob'));
+    });
+
+    expect(screen.getByTestId('name')).toHaveTextContent('Bob');
+  });
+
+  it('prevents re-renders and selector recomputation on unrelated slice dispatches', () => {
+    const store = createTestStore(true);
+    let userRenders = 0;
+    let userSelectorCalls = 0;
+
+    function UserView() {
+      userRenders++;
+      const name = useSmartSelector(
+        (s: ReturnType<typeof store.getState>) => {
+          userSelectorCalls++;
+          return s.user.name;
+        },
+        { slice: 'user' }
+      );
+      return <div data-testid="user">{name}</div>;
+    }
+
+    function CartView() {
+      const count = useSmartSelector((s: ReturnType<typeof store.getState>) => s.cart.count, {
+        slice: 'cart'
+      });
+      return <div data-testid="cart">{count}</div>;
+    }
+
+    render(
+      <Provider store={store}>
+        <UserView />
+        <CartView />
+      </Provider>
+    );
+
+    const initialRenders = userRenders;
+    const initialSelectorCalls = userSelectorCalls;
+
+    act(() => {
+      store.dispatch(cartSlice.actions.increment());
+      store.dispatch(cartSlice.actions.increment());
+    });
+
+    expect(screen.getByTestId('cart')).toHaveTextContent('3');
+    expect(userRenders).toBe(initialRenders);
+    expect(userSelectorCalls).toBe(initialSelectorCalls);
+  });
+
+  it('auto-tracks multiple slices in both dev and production mode', () => {
+    process.env.NODE_ENV = 'production';
+    const store = createTestStore(true);
+
+    function Combined() {
+      const summary = useSmartSelector(
+        (s: ReturnType<typeof store.getState>) => `${s.user.name}:${s.cart.count}`
+      );
+      return <div data-testid="combined">{summary}</div>;
+    }
+
+    render(
+      <Provider store={store}>
+        <Combined />
+      </Provider>
+    );
+
+    expect(screen.getByTestId('combined')).toHaveTextContent('Alice:1');
+
+    act(() => {
+      store.dispatch(cartSlice.actions.increment());
+    });
+    expect(screen.getByTestId('combined')).toHaveTextContent('Alice:2');
+
+    act(() => {
+      store.dispatch(userSlice.actions.setName('Eve'));
+    });
+    expect(screen.getByTestId('combined')).toHaveTextContent('Eve:2');
+  });
+
+  it('works cleanly on a plain Redux store without applyLensEnhancer (fallback mode)', () => {
+    const store = createTestStore(false);
+    function CartCount() {
+      const count = useSmartSelector((s: ReturnType<typeof store.getState>) => s.cart.count);
+      return <span data-testid="count">{count}</span>;
+    }
+
+    render(
+      <Provider store={store}>
+        <CartCount />
+      </Provider>
+    );
+
+    expect(screen.getByTestId('count')).toHaveTextContent('1');
+    act(() => {
+      store.dispatch(cartSlice.actions.increment());
+    });
+    expect(screen.getByTestId('count')).toHaveTextContent('2');
+  });
+
+  it('updates prop-dependent inline selectors immediately when props change', () => {
+    const store = createTestStore(true);
+    type State = ReturnType<typeof store.getState>;
+
+    function ItemViewer() {
+      const [id, setId] = useState<'a' | 'b'>('a');
+      const value = useSmartSelector((s: State) => s.items[id], { slice: 'items' });
+      return (
+        <div>
+          <span data-testid="val">{value}</span>
+          <button data-testid="switch" onClick={() => setId('b')}>
+            Switch
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <Provider store={store}>
+        <ItemViewer />
+      </Provider>
+    );
+
+    expect(screen.getByTestId('val')).toHaveTextContent('Alpha');
+    fireEvent.click(screen.getByTestId('switch'));
+    expect(screen.getByTestId('val')).toHaveTextContent('Beta');
+  });
+
+  it('supports shallow equality, undefined values, and typed selector hook', () => {
+    const store = createTestStore(true);
+    type State = ReturnType<typeof store.getState>;
+    const useTypedSmart = createTypedSmartSelectorHook<State>();
+
+    let renders = 0;
+    function Profile() {
+      renders++;
+      const view = useTypedSmart(
+        (s) => ({ name: s.user.name, opt: s.cart.optional }),
+        { slice: ['user', 'cart'], shallow: true }
+      );
+      return <span data-testid="opt">{view.opt ?? 'none'}</span>;
+    }
+
+    render(
+      <Provider store={store}>
+        <Profile />
+      </Provider>
+    );
+
+    expect(screen.getByTestId('opt')).toHaveTextContent('none');
+    const baseline = renders;
+
+    // Setting same undefined value should not trigger extra render
+    act(() => {
+      store.dispatch(cartSlice.actions.setOptional(undefined));
+    });
+    expect(renders).toBe(baseline);
+
+    act(() => {
+      store.dispatch(cartSlice.actions.setOptional('present'));
+    });
+    expect(screen.getByTestId('opt')).toHaveTextContent('present');
+  });
+
+  it('supports replaceReducer in applyLensEnhancer', () => {
+    const reducer1 = (state = { a: 1 }, action: any) =>
+      action.type === 'INC' ? { a: state.a + 1 } : state;
+    const reducer2 = (state = { a: 10 }, action: any) =>
+      action.type === 'INC' ? { a: state.a + 10 } : state;
+
+    const store = createStore(reducer1, applyLensEnhancer());
+    store.dispatch({ type: 'INC' });
+    expect(store.getState().a).toBe(2);
+
+    store.replaceReducer(reducer2);
+    store.dispatch({ type: 'INC' });
+    expect(store.getState().a).toBe(12);
+    expect((store as any).__lens.sliceVersions.get('a')).toBeGreaterThan(0);
+  });
+
+  it('createSmartSelector supports LRU eviction, circular args, undefined values, and stats', () => {
+    let calls = 0;
+    const selector = createSmartSelector(
+      (obj: Record<string, any>, key: string) => {
+        calls++;
+        return obj[key];
+      },
+      { cacheSize: 2 }
+    );
+
+    const circular: any = { name: 'ok' };
+    circular.self = circular;
+
+    expect(selector(circular, 'name')).toBe('ok');
+    expect(selector(circular, 'name')).toBe('ok');
+    expect(calls).toBe(1);
+
+    // Cached undefined value must be a cache hit
+    expect(selector(circular, 'missing')).toBeUndefined();
+    expect(selector(circular, 'missing')).toBeUndefined();
+    expect(calls).toBe(2);
+    expect(selector.cacheSize).toBe(2);
+    expect(selector.getStats()).toEqual({ hits: 2, misses: 2, size: 2 });
+
+    // Adding a 3rd distinct entry evicts LRU ('name')
+    expect(selector({ x: 1 }, 'x')).toBe(1);
+    expect(selector.cacheSize).toBe(2);
+
+    selector.clearCache();
+    expect(selector.cacheSize).toBe(0);
+    expect(selector.getStats()).toEqual({ hits: 0, misses: 0, size: 0 });
+  });
+
+  it('supports LensProvider, dispatchTransition, logLastDirty, shallowEqual, and LRU', () => {
+    const store = createTestStore(true);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    function ConfigReader() {
+      const cfg = useLensConfig();
+      return <span data-testid="cfg">{String(Boolean(cfg.dev?.log))}</span>;
+    }
+
+    render(
+      <Provider store={store}>
+        <LensProvider dev={{ log: true }}>
+          <ConfigReader />
+        </LensProvider>
+      </Provider>
+    );
+
+    expect(screen.getByTestId('cfg')).toHaveTextContent('true');
+
+    dispatchTransition(store.dispatch, () => {
+      store.dispatch(userSlice.actions.setName('Charlie'));
+    });
+    logLastDirty(store as any, 'test');
+    expect(logSpy).toHaveBeenCalledWith('[test] dirty slices:', ['user']);
+
+    expect(shallowEqual({ a: 1 }, { a: 1 })).toBe(true);
+    expect(shallowEqual({ a: 1 }, { a: 2 })).toBe(false);
+
+    const lru = new LRU<string, number>(2);
+    lru.set('a', 1);
+    lru.set('b', 2);
+    expect(lru.has('a')).toBe(true);
+    lru.delete('a');
+    expect(lru.size).toBe(1);
+  });
+});

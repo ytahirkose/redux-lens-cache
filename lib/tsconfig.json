@@ -9,8 +9,8 @@
     "declarationMap": true,
     "skipLibCheck": true,
     "strict": true,
-    "noEmit": true,
-    "types": ["react", "react-dom", "node"]
+    "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/__tests__", "**/*.test.ts", "**/*.test.tsx"]
 }

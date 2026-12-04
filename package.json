@@ -1,15 +1,13 @@
 {
   "name": "react-lens-cache-monorepo",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "scripts": {
     "build": "pnpm --filter react-lens-cache build",
     "dev": "pnpm --filter react-lens-cache dev",
     "lint": "pnpm --filter react-lens-cache lint",
+    "test": "pnpm --filter react-lens-cache test",
+    "typecheck": "pnpm --filter react-lens-cache typecheck",
     "example": "pnpm --filter rtk-app dev"
-  },
-  "dependencies": {
-    "react-lens-cache": "^0.1.6",
-    "typescript": "^5.9.2"
   }
 }

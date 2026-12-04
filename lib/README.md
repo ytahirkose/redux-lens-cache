@@ -227,13 +227,21 @@ const value = useSmartSelector(
 ```
 
 **Options:**
-- `slice?: string` - Hint which slice this selector uses (for better performance)
+- `slice?: string | string[]` - Hint which slice(s) this selector uses (auto-tracked in dev and production if omitted)
 - `shallow?: boolean` - Use shallow equality for object comparison
 - `equalityFn?: (a, b) => boolean` - Custom equality function
 
+### `createTypedSmartSelectorHook<RootState>()`
+
+Creates a pre-typed `useSmartSelector` hook for TypeScript apps:
+
+```ts
+export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
+```
+
 ### `createSmartSelector(projector, options?)`
 
-Creates a memoized selector with LRU caching.
+Creates a memoized selector with LRU caching, `.clearCache()`, `.cacheSize`, and `.getStats()`.
 
 ```tsx
 const selectUserById = createSmartSelector(

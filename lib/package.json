@@ -1,7 +1,7 @@
 {
   "name": "react-lens-cache",
-  "version": "0.1.9",
-  "description": "🚀 Fine-grained, slice-aware Redux selector with 98% fewer re-renders. Optimize React performance with Redux Toolkit integration. Includes TypeScript definitions.",
+  "version": "0.2.0",
+  "description": "Fine-grained, slice-aware Redux selector with LRU caching and React 18/19 useSyncExternalStore support.",
   "keywords": [
     "react",
     "redux",
@@ -13,12 +13,11 @@
     "lens",
     "re-render",
     "react-18",
+    "react-19",
     "concurrent",
     "typescript",
     "hooks",
-    "state-management",
-    "types",
-    "definitions"
+    "state-management"
   ],
   "license": "MIT",
   "author": {
@@ -36,10 +35,9 @@
   },
   "type": "module",
   "sideEffects": false,
-  "main": "dist/index.cjs",
-  "module": "dist/index.js",
-  "types": "dist/index.d.ts",
-  "typeDefinitions": "dist/index.d.ts",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -54,34 +52,40 @@
     "react-redux": ">=8.0.0",
     "redux": ">=4.0.0"
   },
+  "peerDependenciesMeta": {
+    "@reduxjs/toolkit": {
+      "optional": true
+    }
+  },
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "lint": "eslint \"src/**/*.{ts,tsx}\"",
-    "test": "echo \"Tests coming soon\" && exit 0",
-    "prepublishOnly": "npm run build",
-    "size": "size-limit",
-    "analyze": "size-limit --why"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest --run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "devDependencies": {
-    "@size-limit/preset-small-lib": "^11.2.0",
-    "@types/node": "^20.0.0",
-    "@types/react": "^18.3.3",
-    "@types/react-dom": "^18.3.0",
-    "@typescript-eslint/eslint-plugin": "^8.0.0",
-    "@typescript-eslint/parser": "^8.0.0",
-    "eslint": "^9.9.0",
-    "size-limit": "^11.2.0",
-    "tsup": "^8.0.1",
-    "typescript": "^5.5.4"
+    "@eslint/js": "^9.39.0",
+    "@reduxjs/toolkit": "^2.9.0",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.13",
+    "@types/react-dom": "^19.1.9",
+    "eslint": "^9.39.0",
+    "globals": "^16.5.0",
+    "jsdom": "^26.1.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "react-redux": "^9.2.0",
+    "redux": "^5.0.1",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.46.0",
+    "vitest": "^3.2.4"
   },
-  "size-limit": [
-    {
-      "name": "react-lens-cache",
-      "path": "dist/index.js",
-      "limit": "5 KB"
-    }
-  ],
   "files": [
     "dist",
     "README.md",
