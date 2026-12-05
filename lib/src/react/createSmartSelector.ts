@@ -25,8 +25,9 @@ function serializeArg(arg: unknown): string {
   if (arg === null) return 'null';
   const t = typeof arg;
   if (t === 'undefined') return 'undef';
-  if (t === 'string') return `s:${arg as string}`;
-  if (t === 'number' || t === 'boolean' || t === 'bigint') return `${t[0]}:${String(arg)}`;
+  if (t === 'string') return `s${(arg as string).length}:${arg as string}`;
+  if (t === 'number' || t === 'boolean') return `${t[0]}:${String(arg)}`;
+  if (t === 'bigint') return `bi:${String(arg)}`;
   if (t === 'symbol') return `sym:${String(arg)}`;
   if (t === 'object' || t === 'function') {
     let id = objectIds.get(arg as object);

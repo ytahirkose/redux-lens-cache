@@ -3,7 +3,8 @@ export class LRU<K, V> {
   private map = new Map<K, V>();
 
   constructor(limit = 200) {
-    this.limit = Math.max(1, limit);
+    const safeLimit = Number.isFinite(limit) ? Math.floor(limit) : 200;
+    this.limit = Math.max(1, safeLimit);
   }
 
   get size(): number {

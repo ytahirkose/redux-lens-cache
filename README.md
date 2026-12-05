@@ -1,0 +1,73 @@
+# react-lens-cache
+
+[![npm version](https://img.shields.io/npm/v/react-lens-cache.svg)](https://www.npmjs.com/package/react-lens-cache)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-0ea5e9)](https://ytahirkose.github.io/redux-lens-cache/)
+[![bundle size](https://img.shields.io/bundlephobia/minzip/react-lens-cache)](https://bundlephobia.com/result?p=react-lens-cache)
+[![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)](https://www.typescriptlang.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](https://github.com/ytahirkose/redux-lens-cache/blob/main/LICENSE)
+
+Fine-grained, slice-aware Redux & Redux Toolkit selector with LRU caching and React 18/19 `useSyncExternalStore` support.
+
+**[Live Demo →](https://ytahirkose.github.io/redux-lens-cache/)** · **[Full Guide →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md)** · **[Changelog →](https://github.com/ytahirkose/redux-lens-cache/blob/main/CHANGELOG.md)**
+
+## Why?
+
+Standard `useSelector` re-runs selectors on **every** dispatch, even for unrelated slices. `react-lens-cache` tracks per-slice versions synchronously during reduction so unrelated selectors skip recomputation and re-renders completely.
+
+## Install
+
+```bash
+npm i react-lens-cache
+```
+
+## Quick Start
+
+```tsx
+import { configureStore } from '@reduxjs/toolkit';
+import {
+  applyRTKLensEnhancer,
+  createTypedSmartSelectorHook,
+  createSmartSelector
+} from 'react-lens-cache';
+
+export const store = configureStore({
+  reducer: { user: userReducer, cart: cartReducer },
+  enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
+});
+
+export type RootState = ReturnType<typeof store.getState>;
+export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
+
+// Only recomputes when `user` slice changes (or omit `slice` for automatic tracking)
+function UserBadge() {
+  const name = useAppSmartSelector((s) => s.user.name, { slice: 'user' });
+  return <span>{name}</span>;
+}
+
+// Memoized parameterized selector with bounded LRU cache
+const selectItem = createSmartSelector((items: Record<string, string>, id: string) => items[id], {
+  cacheSize: 200
+});
+```
+
+## API Summary
+
+| Export | Purpose |
+|--------|---------|
+| `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer` | Store enhancer tracking synchronous per-slice version diffs |
+| `useSmartSelector(selector, opts?)` | Slice-versioned React hook (`slice`, `shallow`, `equalityFn`) |
+| `createTypedSmartSelectorHook<RootState>()` | Factory for pre-typed `useSmartSelector` hook |
+| `createSmartSelector(projector, opts?)` | LRU-cached selector with `.getStats()`, `.cacheSize`, `.clearCache()` |
+| `LensProvider` / `useLensConfig` | Optional context provider for dev logging config |
+| `dispatchTransition(dispatch, fn)` | Wraps dispatches in React `startTransition` when available |
+| `shallowEqual` / `diffTopLevel` / `LRU` / `logLastDirty` | Core equality, diffing, LRU, and debug utilities |
+
+## Documentation & Links
+
+- **[Full Guide, Recipes & Benchmarks →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md)**
+- **[Interactive Live Demo →](https://ytahirkose.github.io/redux-lens-cache/)**
+- **[Report Issues →](https://github.com/ytahirkose/redux-lens-cache/issues)**
+
+## License
+
+MIT © [Yasar Tahir Kose](https://github.com/ytahirkose)

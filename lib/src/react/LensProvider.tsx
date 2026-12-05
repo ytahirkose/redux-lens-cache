@@ -6,7 +6,7 @@ const LensCtx = createContext<Ctx | null>(null);
 
 export function LensProvider({ children, dev }: React.PropsWithChildren<Ctx>) {
   const rr = useContext(ReactReduxContext as React.Context<ReactReduxContextValue<any, any>>);
-  if (!rr && process.env.NODE_ENV !== 'production') {
+  if (!rr && typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') {
     console.warn('[react-lens-cache] ReactReduxContext not found. Wrap with <Provider store={...}>.');
   }
   const value = useMemo(() => ({ dev }), [dev]);

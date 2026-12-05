@@ -133,6 +133,7 @@ logs
 dist/
 build/
 lib/dist/
+_site/
 
 # Temporary folders
 tmp/

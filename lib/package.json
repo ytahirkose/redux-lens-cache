@@ -1,6 +1,6 @@
 {
   "name": "react-lens-cache",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Fine-grained, slice-aware Redux selector with LRU caching and React 18/19 useSyncExternalStore support.",
   "keywords": [
     "react",
@@ -27,9 +27,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/ytahirkose/redux-lens-cache.git"
+    "url": "git+https://github.com/ytahirkose/redux-lens-cache.git"
   },
-  "homepage": "https://github.com/ytahirkose/redux-lens-cache#readme",
+  "homepage": "https://ytahirkose.github.io/redux-lens-cache/",
   "bugs": {
     "url": "https://github.com/ytahirkose/redux-lens-cache/issues"
   },

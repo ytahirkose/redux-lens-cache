@@ -336,5 +336,58 @@ describe('react-lens-cache', () => {
     expect(lru.has('a')).toBe(true);
     lru.delete('a');
     expect(lru.size).toBe(1);
+
+    const safeLru = new LRU<string, number>(Number.NaN);
+    safeLru.set('k', 42);
+    expect(safeLru.get('k')).toBe(42);
+  });
+
+  it('prevents cache key collisions with pipe-delimited string arguments in createSmartSelector', () => {
+    let calls = 0;
+    const combine = createSmartSelector((...parts: string[]) => {
+      calls++;
+      return parts.join('::');
+    });
+
+    expect(combine('a', 'b')).toBe('a::b');
+    expect(combine('a|s1:b')).toBe('a|s1:b');
+    expect(combine('a|b', 'c')).toBe('a|b::c');
+    expect(combine('a', 'b|c')).toBe('a::b|c');
+    expect(calls).toBe(4);
+  });
+
+  it('re-tracks accessed slices when explicit slice option is removed', () => {
+    const store = createTestStore(true);
+    type State = ReturnType<typeof store.getState>;
+
+    function DynamicSlice() {
+      const [explicit, setExplicit] = useState<string | undefined>('user');
+      const val = useSmartSelector(
+        (s: State) => `${s.user.name}:${s.cart.count}`,
+        explicit ? { slice: explicit } : undefined
+      );
+      return (
+        <div>
+          <span data-testid="dyn">{val}</span>
+          <button data-testid="auto" onClick={() => setExplicit(undefined)}>
+            Auto
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <Provider store={store}>
+        <DynamicSlice />
+      </Provider>
+    );
+
+    expect(screen.getByTestId('dyn')).toHaveTextContent('Alice:1');
+    fireEvent.click(screen.getByTestId('auto'));
+
+    act(() => {
+      store.dispatch(cartSlice.actions.increment());
+    });
+    expect(screen.getByTestId('dyn')).toHaveTextContent('Alice:2');
   });
 });

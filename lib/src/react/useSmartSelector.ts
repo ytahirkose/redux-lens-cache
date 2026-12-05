@@ -70,7 +70,10 @@ export function useSmartSelector<S = any, TSelected = any>(
         slices: Array.isArray(opts.slice) ? opts.slice : [opts.slice!]
       };
     }
-  } else if (trackedSlicesRef.current.slices.length === 0) {
+  } else if (
+    trackedSlicesRef.current.slices.length === 0 ||
+    trackedSlicesRef.current.key !== undefined
+  ) {
     trackedSlicesRef.current = {
       key: undefined,
       slices: trackAccessedSlices<S>(store.getState(), selector)

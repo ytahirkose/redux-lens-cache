@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0 - 2026-12-05
+
+### Release Highlights
+- **1.0.0 Production Release:** Graduated `react-lens-cache` out of `0.x` with full React 18/19 and Redux Toolkit 2 support.
+- **Collision-Free Selector Cache Keys:** Updated `createSmartSelector` argument serialization to use length-prefixed string tokens (`s<len>:`) and a distinct `bi:` BigInt prefix so pipe-delimited string combinations can never collide.
+- **Browser-Safe `LensProvider`:** Guarded `process.env.NODE_ENV` check with `typeof process !== 'undefined'` for native browser ESM environments without bundler polyfills.
+- **Dynamic Slice Tracking Polish:** `useSmartSelector` now re-tracks accessed slices automatically if `opts.slice` transitions from an explicit slice hint back to `undefined`.
+- **Safe `LRU` Capacity:** Clamped non-finite `LRU` limits safely to default `200` (min `1`).
+- **Interactive Demo & Docs:** Added interactive side-by-side Redux comparison + LRU inspector (`demo/index.html`) deployed to GitHub Pages, slimmed package `README.md`, and published full `docs/GUIDE.md`.
+
 ## 0.2.0 - 2026-12-05
 
 ### Fixes
