@@ -1,7 +1,7 @@
 {
   "name": "react-lens-cache-monorepo",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "homepage": "https://ytahirkose.github.io/redux-lens-cache/",
   "repository": {
     "type": "git",

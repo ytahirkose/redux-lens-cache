@@ -1,5 +1,12 @@
 export { applyLensEnhancer, applyRTKLensEnhancer } from './redux/applyLensEnhancer';
 export type { LensEnhancerOptions } from './redux/applyLensEnhancer';
+export { createEntityLens } from './redux/createEntityLens';
+export type {
+  EntityId,
+  EntitySliceState,
+  EntityLensOptions,
+  EntityLens
+} from './redux/createEntityLens';
 export { LensProvider, useLensConfig } from './react/LensProvider';
 export { useSmartSelector, createTypedSmartSelectorHook } from './react/useSmartSelector';
 export type { UseSmartSelectorOptions } from './react/useSmartSelector';

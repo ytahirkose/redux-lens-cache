@@ -166,6 +166,102 @@ const ProductCard = React.memo(({ id }: { id: string }) => {
 });
 ```
 
+### Redux Toolkit `createEntityAdapter` (`createEntityLens`)
+
+`createEntityLens` wraps normalized `{ ids, entities }` entity slices in a `WeakMap` + bounded `LRU` cache so unrelated slice updates return cached entities and **reference-identical** `selectMany()` arrays in O(1):
+
+```tsx
+import { configureStore, createEntityAdapter, createSlice } from '@reduxjs/toolkit';
+import {
+  applyRTKLensEnhancer,
+  createEntityLens,
+  createTypedSmartSelectorHook
+} from 'react-lens-cache';
+
+interface Order {
+  id: string;
+  customer: string;
+  total: number;
+}
+
+const ordersAdapter = createEntityAdapter<Order>();
+const ordersSlice = createSlice({
+  name: 'orders',
+  initialState: ordersAdapter.getInitialState(),
+  reducers: {
+    ordersLoaded: ordersAdapter.setAll,
+    orderUpdated: ordersAdapter.updateOne
+  }
+});
+
+export const store = configureStore({
+  reducer: { orders: ordersSlice.reducer, ui: uiReducer },
+  enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
+});
+
+export type RootState = ReturnType<typeof store.getState>;
+const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
+
+// Create one entity lens per normalized slice
+export const ordersLens = createEntityLens<RootState, Order, 'orders'>('orders', {
+  maxSize: 500
+});
+
+// O(1) row lookup — never re-runs when `ui` or other slices dispatch
+function OrderRow({ id }: { id: string }) {
+  const order = useAppSmartSelector(ordersLens.selectById(id), { slice: 'orders' });
+  return order ? <div>{order.customer}: ${order.total}</div> : null;
+}
+
+// Stable array reference when `orders` slice version & requested IDs are unchanged
+function PinnedOrders({ ids }: { ids: string[] }) {
+  const pinned = useAppSmartSelector(ordersLens.selectMany(ids), { slice: 'orders' });
+  const total = useAppSmartSelector(ordersLens.selectTotal, { slice: 'orders' });
+  return <div>Showing {pinned.length} of {total}</div>;
+}
+```
+
+### RTK Query + `react-lens-cache`
+
+Attach `applyRTKLensEnhancer()` alongside RTK Query's `api.reducer` and `api.middleware` so unrelated UI state updates never recompute heavy cached API selectors:
+
+```tsx
+import { configureStore } from '@reduxjs/toolkit';
+import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import { applyRTKLensEnhancer, createSmartSelector, useSmartSelector } from 'react-lens-cache';
+
+export const catalogApi = createApi({
+  reducerPath: 'catalogApi',
+  baseQuery: fetchBaseQuery({ baseUrl: '/api' }),
+  endpoints: (builder) => ({
+    getProducts: builder.query<Product[], void>({ query: () => '/products' })
+  })
+});
+
+export const store = configureStore({
+  reducer: {
+    [catalogApi.reducerPath]: catalogApi.reducer,
+    filters: filtersReducer
+  },
+  middleware: (getDefault) => getDefault().concat(catalogApi.middleware),
+  enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
+});
+
+const selectVisibleByCategory = createSmartSelector(
+  (products: Product[], category: string) => products.filter((p) => p.category === category),
+  { cacheSize: 50 }
+);
+
+function FilteredCatalog({ category }: { category: string }) {
+  const queryState = useSmartSelector(
+    (s: ReturnType<typeof store.getState>) => catalogApi.endpoints.getProducts.select()(s),
+    { slice: 'catalogApi' }
+  );
+  const items = selectVisibleByCategory(queryState.data ?? [], category);
+  return <span>{items.length} products</span>;
+}
+```
+
 ### Parameterized Memoized Selectors with `createSmartSelector`
 
 `createSmartSelector` uses a `WeakMap`-backed identity serializer (safe for circular objects, functions, Symbols, and BigInts) paired with an `LRU` cache:
@@ -225,6 +321,18 @@ Returns a typed `useSmartSelector` hook bound to `RootState`.
 | `.getStats()` | `() => { hits, misses, size }` | Live cache telemetry |
 | `.cacheSize` | `number` | Current number of cached entries |
 | `.clearCache()` | `() => void` | Clears cached entries and resets hit/miss counters |
+
+### `createEntityLens<TState, TEntity, K>(sliceKey, options?)`
+
+Creates O(1) WeakMap + bounded LRU-cached selectors for Redux Toolkit `createEntityAdapter` slices (`{ ids, entities }`):
+
+| Member | Signature | Description |
+|--------|-----------|-------------|
+| `options.maxSize` | `number` | Max cached entries per slice version for `selectById` and `selectMany` (default `500`) |
+| `.selectById(id)` | `(id: EntityId) => (state: TState) => TEntity \| undefined` | O(1) lookup cached per slice reference |
+| `.selectIds` | `(state: TState) => Array<EntityId>` | Cached `ids` array for the slice |
+| `.selectTotal` | `(state: TState) => number` | Cached entity count for the slice |
+| `.selectMany(ids)` | `(ids: ReadonlyArray<EntityId>) => (state: TState) => TEntity[]` | Returns identical cached array reference until slice or IDs change |
 
 ### `applyLensEnhancer(options?)` / `applyRTKLensEnhancer(options?)`
 

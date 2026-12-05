@@ -1,0 +1,190 @@
+import { LRU } from '../core/lru';
+
+export type EntityId = string | number;
+
+export interface EntitySliceState<TEntity, TId extends EntityId = EntityId> {
+  ids: ReadonlyArray<TId>;
+  entities: Record<TId, TEntity | undefined>;
+}
+
+export interface EntityLensOptions {
+  /** Maximum number of cached lookups per slice version for selectById and selectMany (default: 500) */
+  maxSize?: number;
+}
+
+export interface EntityLens<TState, TEntity> {
+  /** O(1) slice-versioned lookup by entity ID; unrelated slice changes hit the cache without re-running. */
+  selectById: (id: EntityId) => (state: TState) => TEntity | undefined;
+  /** Returns the cached ID array for the entity slice. */
+  selectIds: (state: TState) => Array<EntityId>;
+  /** Returns the cached entity count for the entity slice. */
+  selectTotal: (state: TState) => number;
+  /** Returns a stable cached array reference when the slice version and requested IDs have not changed. */
+  selectMany: (ids: ReadonlyArray<EntityId>) => (state: TState) => TEntity[];
+}
+
+interface SliceCache<TEntity> {
+  ids?: Array<EntityId>;
+  total?: number;
+  byId: LRU<EntityId, TEntity | undefined>;
+  many: LRU<string, TEntity[]>;
+}
+
+const EMPTY_IDS: Array<EntityId> = [];
+
+function serializeEntityId(id: EntityId): string {
+  return typeof id === 'number' ? `n:${id}` : `s${id.length}:${id}`;
+}
+
+function serializeIdList(ids: ReadonlyArray<EntityId>): string {
+  if (ids.length === 0) return '';
+  let key = serializeEntityId(ids[0]);
+  for (let i = 1; i < ids.length; i++) {
+    key += '|' + serializeEntityId(ids[i]);
+  }
+  return key;
+}
+
+/**
+ * Creates slice-versioned, WeakMap + LRU-cached selectors for Redux Toolkit
+ * `createEntityAdapter` normalized slices (`{ ids, entities }`).
+ */
+export function createEntityLens<
+  TState,
+  TEntity,
+  K extends keyof TState = keyof TState
+>(
+  sliceKey: K,
+  options: EntityLensOptions = {}
+): EntityLens<TState, TEntity> {
+  const maxSize = options.maxSize ?? 500;
+  const sliceCaches = new WeakMap<object, SliceCache<TEntity>>();
+
+  function getSliceAndCache(
+    state: TState
+  ): { slice: EntitySliceState<TEntity>; cache: SliceCache<TEntity> } | undefined {
+    if (!state || typeof state !== 'object') {
+      return undefined;
+    }
+    const rawSlice = (state as Record<keyof TState, unknown>)[sliceKey];
+    if (!rawSlice || typeof rawSlice !== 'object') {
+      return undefined;
+    }
+    const slice = rawSlice as unknown as EntitySliceState<TEntity>;
+    let cache = sliceCaches.get(slice);
+    if (!cache) {
+      cache = {
+        byId: new LRU<EntityId, TEntity | undefined>(maxSize),
+        many: new LRU<string, TEntity[]>(maxSize)
+      };
+      sliceCaches.set(slice, cache);
+    }
+    return { slice, cache };
+  }
+
+  function resolveEntity(
+    slice: EntitySliceState<TEntity>,
+    cache: SliceCache<TEntity>,
+    id: EntityId
+  ): TEntity | undefined {
+    if (cache.byId.has(id)) {
+      return cache.byId.get(id);
+    }
+    const entity = slice.entities ? slice.entities[id] : undefined;
+    cache.byId.set(id, entity);
+    return entity;
+  }
+
+  function selectById(id: EntityId): (state: TState) => TEntity | undefined {
+    let hasLast = false;
+    let lastSlice: EntitySliceState<TEntity> | undefined;
+    let lastResult: TEntity | undefined;
+
+    return (state: TState): TEntity | undefined => {
+      const resolved = getSliceAndCache(state);
+      if (!resolved) {
+        return undefined;
+      }
+      if (hasLast && Object.is(resolved.slice, lastSlice)) {
+        return lastResult;
+      }
+      const value = resolveEntity(resolved.slice, resolved.cache, id);
+      hasLast = true;
+      lastSlice = resolved.slice;
+      lastResult = value;
+      return value;
+    };
+  }
+
+  function selectIds(state: TState): Array<EntityId> {
+    const resolved = getSliceAndCache(state);
+    if (!resolved) {
+      return EMPTY_IDS;
+    }
+    if (resolved.cache.ids !== undefined) {
+      return resolved.cache.ids;
+    }
+    const ids = Array.isArray(resolved.slice.ids)
+      ? (resolved.slice.ids as Array<EntityId>)
+      : EMPTY_IDS;
+    resolved.cache.ids = ids;
+    return ids;
+  }
+
+  function selectTotal(state: TState): number {
+    const resolved = getSliceAndCache(state);
+    if (!resolved) {
+      return 0;
+    }
+    if (resolved.cache.total !== undefined) {
+      return resolved.cache.total;
+    }
+    const total = Array.isArray(resolved.slice.ids) ? resolved.slice.ids.length : 0;
+    resolved.cache.total = total;
+    return total;
+  }
+
+  function selectMany(ids: ReadonlyArray<EntityId>): (state: TState) => TEntity[] {
+    const requestedIds = Array.from(ids);
+    const cacheKey = serializeIdList(requestedIds);
+    let hasLast = false;
+    let lastSlice: EntitySliceState<TEntity> | undefined;
+    let lastResult: TEntity[] | undefined;
+
+    return (state: TState): TEntity[] => {
+      const resolved = getSliceAndCache(state);
+      if (!resolved) {
+        return [];
+      }
+      if (hasLast && Object.is(resolved.slice, lastSlice)) {
+        return lastResult as TEntity[];
+      }
+      const cached = resolved.cache.many.get(cacheKey);
+      if (cached !== undefined) {
+        hasLast = true;
+        lastSlice = resolved.slice;
+        lastResult = cached;
+        return cached;
+      }
+      const items: TEntity[] = [];
+      for (let i = 0; i < requestedIds.length; i++) {
+        const entity = resolveEntity(resolved.slice, resolved.cache, requestedIds[i]);
+        if (entity !== undefined) {
+          items.push(entity);
+        }
+      }
+      resolved.cache.many.set(cacheKey, items);
+      hasLast = true;
+      lastSlice = resolved.slice;
+      lastResult = items;
+      return items;
+    };
+  }
+
+  return {
+    selectById,
+    selectIds,
+    selectTotal,
+    selectMany
+  };
+}

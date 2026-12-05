@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](https://github.com/ytahirkose/redux-lens-cache/blob/main/LICENSE)
 
-Fine-grained, slice-aware Redux & Redux Toolkit selector with LRU caching and React 18/19 `useSyncExternalStore` support.
+Fine-grained, slice-aware Redux & Redux Toolkit selector with `createEntityLens`, bounded LRU caching, and React 18/19 `useSyncExternalStore` support.
 
 **[Live Demo →](https://ytahirkose.github.io/redux-lens-cache/)** · **[Full Guide →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md)** · **[Changelog →](https://github.com/ytahirkose/redux-lens-cache/blob/main/CHANGELOG.md)**
 
@@ -23,15 +23,16 @@ npm i react-lens-cache
 ## Quick Start
 
 ```tsx
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, createEntityAdapter } from '@reduxjs/toolkit';
 import {
   applyRTKLensEnhancer,
+  createEntityLens,
   createTypedSmartSelectorHook,
   createSmartSelector
 } from 'react-lens-cache';
 
 export const store = configureStore({
-  reducer: { user: userReducer, cart: cartReducer },
+  reducer: { user: userReducer, cart: cartReducer, orders: ordersReducer },
   enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
 });
 
@@ -44,6 +45,10 @@ function UserBadge() {
   return <span>{name}</span>;
 }
 
+// O(1) WeakMap+LRU cached selectors for RTK createEntityAdapter slices
+const ordersLens = createEntityLens<RootState, Order, 'orders'>('orders');
+const pinned = ordersLens.selectMany(['ord-1', 'ord-2'])(store.getState());
+
 // Memoized parameterized selector with bounded LRU cache
 const selectItem = createSmartSelector((items: Record<string, string>, id: string) => items[id], {
   cacheSize: 200
@@ -55,6 +60,7 @@ const selectItem = createSmartSelector((items: Record<string, string>, id: strin
 | Export | Purpose |
 |--------|---------|
 | `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer` | Store enhancer tracking synchronous per-slice version diffs |
+| `createEntityLens(sliceKey, opts?)` | Normalized entity adapter selectors (`selectById`, `selectIds`, `selectTotal`, `selectMany`) |
 | `useSmartSelector(selector, opts?)` | Slice-versioned React hook (`slice`, `shallow`, `equalityFn`) |
 | `createTypedSmartSelectorHook<RootState>()` | Factory for pre-typed `useSmartSelector` hook |
 | `createSmartSelector(projector, opts?)` | LRU-cached selector with `.getStats()`, `.cacheSize`, `.clearCache()` |
@@ -64,8 +70,8 @@ const selectItem = createSmartSelector((items: Record<string, string>, id: strin
 
 ## Documentation & Links
 
-- **[Full Guide, Recipes & Benchmarks →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md)**
-- **[Interactive Live Demo →](https://ytahirkose.github.io/redux-lens-cache/)**
+- **[Full Guide, RTK Entity & RTK Query Recipes →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md)**
+- **[Interactive Live Demo & 5,000-Row Benchmark →](https://ytahirkose.github.io/redux-lens-cache/)**
 - **[Report Issues →](https://github.com/ytahirkose/redux-lens-cache/issues)**
 
 ## License

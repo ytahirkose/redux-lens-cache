@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { configureStore, createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { configureStore, createEntityAdapter, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { legacy_createStore as createStore } from 'redux';
 import { Provider } from 'react-redux';
 import {
   applyLensEnhancer,
   applyRTKLensEnhancer,
+  createEntityLens,
   LensProvider,
   useLensConfig,
   useSmartSelector,
@@ -389,5 +390,149 @@ describe('react-lens-cache', () => {
       store.dispatch(cartSlice.actions.increment());
     });
     expect(screen.getByTestId('dyn')).toHaveTextContent('Alice:2');
+  });
+
+  it('createEntityLens caches lookups and selectMany references across unrelated slice updates', () => {
+    interface UserEntity {
+      id: string;
+      name: string;
+      role: string;
+    }
+
+    const usersAdapter = createEntityAdapter<UserEntity>();
+    let state = {
+      users: usersAdapter.setAll(usersAdapter.getInitialState(), [
+        { id: 'u1', name: 'Ada', role: 'admin' },
+        { id: 'u2', name: 'Grace', role: 'staff' },
+        { id: 'u3', name: 'Alan', role: 'member' }
+      ]),
+      auth: { token: 't1', tick: 0 }
+    };
+
+    let entityGets = 0;
+    const trackedEntities = new Proxy(state.users.entities, {
+      get(target, prop, receiver) {
+        entityGets++;
+        return Reflect.get(target, prop, receiver);
+      }
+    });
+    state = {
+      ...state,
+      users: { ...state.users, entities: trackedEntities }
+    };
+
+    const usersLens = createEntityLens<typeof state, UserEntity, 'users'>('users', { maxSize: 2 });
+    const selectU1 = usersLens.selectById('u1');
+    const selectPair = usersLens.selectMany(['u1', 'u2']);
+
+    expect(selectU1(state)?.name).toBe('Ada');
+    expect(usersLens.selectIds(state)).toEqual(['u1', 'u2', 'u3']);
+    expect(usersLens.selectTotal(state)).toBe(3);
+
+    const many1 = selectPair(state);
+    expect(many1.map((u) => u.name)).toEqual(['Ada', 'Grace']);
+    const readsAfterWarm = entityGets;
+
+    // Unrelated slice update must not re-read entities or break reference equality
+    state = { ...state, auth: { token: 't2', tick: 1 } };
+    expect(selectU1(state)?.name).toBe('Ada');
+    expect(usersLens.selectById('u1')(state)?.name).toBe('Ada');
+    expect(usersLens.selectIds(state)).toBe(state.users.ids);
+    expect(usersLens.selectTotal(state)).toBe(3);
+
+    const many2 = selectPair(state);
+    const many3 = usersLens.selectMany(['u1', 'u2'])(state);
+    expect(many2).toBe(many1);
+    expect(many3).toBe(many1);
+    expect(entityGets).toBe(readsAfterWarm);
+
+    // Querying past maxSize=2 evicts LRU cleanly without failing
+    expect(usersLens.selectById('u3')(state)?.name).toBe('Alan');
+    expect(usersLens.selectById('missing')(state)).toBeUndefined();
+
+    // Updating the entity slice invalidates that slice version cleanly
+    state = {
+      ...state,
+      users: usersAdapter.updateOne(state.users, {
+        id: 'u1',
+        changes: { name: 'Ada Lovelace' }
+      })
+    };
+    expect(selectU1(state)?.name).toBe('Ada Lovelace');
+    const many4 = selectPair(state);
+    expect(many4).not.toBe(many1);
+    expect(many4.map((u) => u.name)).toEqual(['Ada Lovelace', 'Grace']);
+
+    // Removing an entity updates total, ids, and filters missing IDs out of selectMany
+    state = {
+      ...state,
+      users: usersAdapter.removeOne(state.users, 'u2')
+    };
+    expect(usersLens.selectTotal(state)).toBe(2);
+    expect(usersLens.selectIds(state)).toEqual(['u1', 'u3']);
+    expect(selectPair(state).map((u) => u.name)).toEqual(['Ada Lovelace']);
+  });
+
+  it('createEntityLens integrates with RTK store + useSmartSelector without unrelated re-renders', () => {
+    interface Book {
+      id: number;
+      title: string;
+    }
+
+    const booksAdapter = createEntityAdapter<Book>();
+    const booksSlice = createSlice({
+      name: 'books',
+      initialState: booksAdapter.setAll(booksAdapter.getInitialState(), [
+        { id: 1, title: 'SICP' },
+        { id: 2, title: 'TAOCP' }
+      ]),
+      reducers: {
+        updateBook: booksAdapter.updateOne
+      }
+    });
+
+    const store = configureStore({
+      reducer: {
+        books: booksSlice.reducer,
+        cart: cartSlice.reducer
+      },
+      enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
+    });
+
+    type State = ReturnType<typeof store.getState>;
+    const booksLens = createEntityLens<State, Book, 'books'>('books');
+
+    let renders = 0;
+    function BookSummary() {
+      renders++;
+      const selected = useSmartSelector(booksLens.selectMany([1, 2]));
+      const total = useSmartSelector(booksLens.selectTotal, { slice: 'books' });
+      return (
+        <div data-testid="books">
+          {total}:{selected.map((b) => b.title).join(',')}
+        </div>
+      );
+    }
+
+    render(
+      <Provider store={store}>
+        <BookSummary />
+      </Provider>
+    );
+
+    expect(screen.getByTestId('books')).toHaveTextContent('2:SICP,TAOCP');
+    const initialRenders = renders;
+
+    act(() => {
+      store.dispatch(cartSlice.actions.increment());
+      store.dispatch(cartSlice.actions.increment());
+    });
+    expect(renders).toBe(initialRenders);
+
+    act(() => {
+      store.dispatch(booksSlice.actions.updateBook({ id: 1, changes: { title: 'SICP 2e' } }));
+    });
+    expect(screen.getByTestId('books')).toHaveTextContent('2:SICP 2e,TAOCP');
+    expect(renders).toBeGreaterThan(initialRenders);
   });
 });

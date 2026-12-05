@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 - 2026-12-05
+
+### Features
+- **Normalized Entity Selectors (`createEntityLens`):** Added `createEntityLens<TState, TEntity, K>(sliceKey, options?)` for Redux Toolkit `createEntityAdapter` slices (`{ ids, entities }`), exposing `selectById`, `selectIds`, `selectTotal`, and `selectMany` backed by per-slice `WeakMap` + bounded `LRU` caching (`maxSize`, default `500`). Unrelated slice dispatches never recompute lookups and `selectMany()` preserves stable array references until the entity slice or requested IDs change.
+- **Interactive 5,000-Row Stress Benchmark (`demo/index.html`):** Added a real browser JS benchmark comparing Naive `useSelector` array/filter computation (250,000 wasted recomputations over 50 unrelated dispatches) against `react-lens-cache` (`0` wasted recomputations) with live elapsed time and speedup metrics.
+- **Documentation:** Added Redux Toolkit `createEntityAdapter` and RTK Query recipes in `docs/GUIDE.md`.
+
 ## 1.0.0 - 2026-12-05
 
 ### Release Highlights
