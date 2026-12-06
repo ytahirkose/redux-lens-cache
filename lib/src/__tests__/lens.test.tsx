@@ -535,4 +535,179 @@ describe('react-lens-cache', () => {
     expect(screen.getByTestId('books')).toHaveTextContent('2:SICP 2e,TAOCP');
     expect(renders).toBeGreaterThan(initialRenders);
   });
+
+  it('createEntityLens returns undefined for unknown IDs, preserves empty selectMany([]), and handles duplicate IDs', () => {
+    interface UserEntity {
+      id: string;
+      name: string;
+    }
+
+    const usersAdapter = createEntityAdapter<UserEntity>();
+    let state = {
+      users: usersAdapter.setAll(usersAdapter.getInitialState(), [
+        { id: 'u1', name: 'Ada' },
+        { id: 'u2', name: 'Grace' }
+      ]),
+      auth: { tick: 0 }
+    };
+
+    const lens = createEntityLens<typeof state, UserEntity, 'users'>('users');
+    const selectMissing = lens.selectById('unknown-id');
+    const selectEmpty = lens.selectMany([]);
+    const selectAllMissing = lens.selectMany(['missing-1', 'missing-2']);
+    const selectDupes = lens.selectMany(['u1', 'missing-1', 'u1', 'u2']);
+
+    expect(selectMissing(state)).toBeUndefined();
+    expect(lens.selectById(999)(state)).toBeUndefined();
+
+    const empty1 = selectEmpty(state);
+    expect(empty1).toEqual([]);
+    const allMissing1 = selectAllMissing(state);
+    expect(allMissing1).toEqual([]);
+
+    const dupes1 = selectDupes(state);
+    expect(dupes1.map((u) => u.name)).toEqual(['Ada', 'Ada', 'Grace']);
+
+    const uniquePair = lens.selectMany(['u1', 'u2'])(state);
+    expect(dupes1).not.toBe(uniquePair);
+
+    // Unrelated slice updates preserve undefined results and reference equality for empty/duplicate queries
+    state = { ...state, auth: { tick: 1 } };
+    expect(selectMissing(state)).toBeUndefined();
+    expect(selectEmpty(state)).toBe(empty1);
+    expect(lens.selectMany([])(state)).toBe(empty1);
+    expect(selectAllMissing(state)).toBe(allMissing1);
+    expect(selectDupes(state)).toBe(dupes1);
+
+    // Entity slice change produces fresh array instances while preserving duplicate semantics
+    state = {
+      ...state,
+      users: usersAdapter.updateOne(state.users, {
+        id: 'u1',
+        changes: { name: 'Ada Lovelace' }
+      })
+    };
+    const emptyAfterUpdate = selectEmpty(state);
+    expect(emptyAfterUpdate).toEqual([]);
+    expect(emptyAfterUpdate).not.toBe(empty1);
+    expect(selectDupes(state).map((u) => u.name)).toEqual([
+      'Ada Lovelace',
+      'Ada Lovelace',
+      'Grace'
+    ]);
+  });
+
+  it('createEntityLens is resilient to missing or uninitialized slices', () => {
+    interface ItemEntity {
+      id: string;
+      label: string;
+    }
+
+    const itemsAdapter = createEntityAdapter<ItemEntity>();
+    interface OptionalSliceState {
+      items?: ReturnType<typeof itemsAdapter.getInitialState> | null;
+      other: { count: number };
+    }
+
+    const lens = createEntityLens<OptionalSliceState, ItemEntity, 'items'>('items');
+    const selectItem1 = lens.selectById('i1');
+    const selectBatch = lens.selectMany(['i1', 'i2']);
+
+    const undefinedRoot = undefined as unknown as OptionalSliceState;
+    const nullRoot = null as unknown as OptionalSliceState;
+    const missingSlice: OptionalSliceState = { other: { count: 0 } };
+    const nullSlice: OptionalSliceState = { items: null, other: { count: 1 } };
+    const uninitializedSlice: OptionalSliceState = {
+      items: {} as unknown as ReturnType<typeof itemsAdapter.getInitialState>,
+      other: { count: 2 }
+    };
+
+    for (const candidate of [
+      undefinedRoot,
+      nullRoot,
+      missingSlice,
+      nullSlice,
+      uninitializedSlice
+    ]) {
+      expect(selectItem1(candidate)).toBeUndefined();
+      expect(lens.selectIds(candidate)).toEqual([]);
+      expect(lens.selectTotal(candidate)).toBe(0);
+      expect(selectBatch(candidate)).toEqual([]);
+    }
+
+    expect(lens.selectIds(missingSlice)).toBe(lens.selectIds(nullSlice));
+
+    // Populating the slice later resolves entities cleanly using the same selector instances
+    const populated: OptionalSliceState = {
+      items: itemsAdapter.setAll(itemsAdapter.getInitialState(), [
+        { id: 'i1', label: 'One' },
+        { id: 'i2', label: 'Two' }
+      ]),
+      other: { count: 3 }
+    };
+
+    expect(selectItem1(populated)).toEqual({ id: 'i1', label: 'One' });
+    expect(lens.selectIds(populated)).toEqual(['i1', 'i2']);
+    expect(lens.selectTotal(populated)).toBe(2);
+    expect(selectBatch(populated)).toEqual([
+      { id: 'i1', label: 'One' },
+      { id: 'i2', label: 'Two' }
+    ]);
+  });
+
+  it('createEntityLens keeps selectIds and selectTotal stable across unrelated slice updates', () => {
+    interface TaskEntity {
+      id: string;
+      title: string;
+    }
+
+    const tasksAdapter = createEntityAdapter<TaskEntity>();
+    const initialTasks = tasksAdapter.setAll(tasksAdapter.getInitialState(), [
+      { id: 't1', title: 'Write tests' },
+      { id: 't2', title: 'Verify build' }
+    ]);
+
+    let idsReads = 0;
+    const rawIds = initialTasks.ids;
+    const trackedTasks = {
+      entities: initialTasks.entities,
+      get ids() {
+        idsReads++;
+        return rawIds;
+      }
+    };
+
+    let state = {
+      tasks: trackedTasks,
+      ui: { sidebarOpen: false }
+    };
+
+    const lens = createEntityLens<typeof state, TaskEntity, 'tasks'>('tasks');
+
+    const ids1 = lens.selectIds(state);
+    const total1 = lens.selectTotal(state);
+    expect(ids1).toEqual(['t1', 't2']);
+    expect(ids1).toBe(rawIds);
+    expect(total1).toBe(2);
+    const readsAfterWarm = idsReads;
+
+    state = { ...state, ui: { sidebarOpen: true } };
+    expect(lens.selectIds(state)).toBe(ids1);
+    expect(lens.selectTotal(state)).toBe(2);
+
+    state = { ...state, ui: { sidebarOpen: false } };
+    expect(lens.selectIds(state)).toBe(ids1);
+    expect(lens.selectTotal(state)).toBe(2);
+    expect(idsReads).toBe(readsAfterWarm);
+
+    // Updating the tasks slice creates a new cached slice entry and updates ids/total
+    state = {
+      ...state,
+      tasks: tasksAdapter.addOne(initialTasks, { id: 't3', title: 'Commit cleanly' })
+    };
+    const idsAfterUpdate = lens.selectIds(state);
+    expect(idsAfterUpdate).not.toBe(ids1);
+    expect(idsAfterUpdate).toEqual(['t1', 't2', 't3']);
+    expect(lens.selectTotal(state)).toBe(3);
+  });
 });
