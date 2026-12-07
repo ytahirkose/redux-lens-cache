@@ -21,16 +21,29 @@ export interface EntityLens<TState, TEntity> {
   selectTotal: (state: TState) => number;
   /** Returns a stable cached array reference when the slice version and requested IDs have not changed. */
   selectMany: (ids: ReadonlyArray<EntityId>) => (state: TState) => TEntity[];
+  /** Returns all entities in slice `ids` order, memoized per slice object. */
+  selectAll: (state: TState) => TEntity[];
+  /** Returns the entity dictionary (`entities`) for the slice. */
+  selectEntities: (state: TState) => Record<EntityId, TEntity | undefined>;
+  /** Returns a memoized filtered entity list per slice object via WeakMap + cacheKey. */
+  selectWhere: (
+    predicate: (entity: TEntity, id: EntityId) => boolean,
+    cacheKey?: string
+  ) => (state: TState) => TEntity[];
 }
 
 interface SliceCache<TEntity> {
   ids?: Array<EntityId>;
   total?: number;
+  all?: TEntity[];
+  entities?: Record<EntityId, TEntity | undefined>;
   byId: LRU<EntityId, TEntity | undefined>;
   many: LRU<string, TEntity[]>;
+  where: LRU<string, TEntity[]>;
 }
 
 const EMPTY_IDS: Array<EntityId> = [];
+const EMPTY_ENTITIES_MAP: Record<EntityId, never> = {};
 
 function serializeEntityId(id: EntityId): string {
   return typeof id === 'number' ? `n:${id}` : `s${id.length}:${id}`;
@@ -59,6 +72,8 @@ export function createEntityLens<
 ): EntityLens<TState, TEntity> {
   const maxSize = options.maxSize ?? 500;
   const sliceCaches = new WeakMap<object, SliceCache<TEntity>>();
+  const predicateKeys = new WeakMap<object, string>();
+  let predicateCounter = 0;
 
   function getSliceAndCache(
     state: TState
@@ -75,7 +90,8 @@ export function createEntityLens<
     if (!cache) {
       cache = {
         byId: new LRU<EntityId, TEntity | undefined>(maxSize),
-        many: new LRU<string, TEntity[]>(maxSize)
+        many: new LRU<string, TEntity[]>(maxSize),
+        where: new LRU<string, TEntity[]>(maxSize)
       };
       sliceCaches.set(slice, cache);
     }
@@ -181,10 +197,101 @@ export function createEntityLens<
     };
   }
 
+  function selectAll(state: TState): TEntity[] {
+    const resolved = getSliceAndCache(state);
+    if (!resolved) {
+      return [];
+    }
+    if (resolved.cache.all !== undefined) {
+      return resolved.cache.all;
+    }
+    const ids = Array.isArray(resolved.slice.ids) ? resolved.slice.ids : EMPTY_IDS;
+    const all: TEntity[] = [];
+    for (let i = 0; i < ids.length; i++) {
+      const entity = resolveEntity(resolved.slice, resolved.cache, ids[i]);
+      if (entity !== undefined) {
+        all.push(entity);
+      }
+    }
+    resolved.cache.all = all;
+    return all;
+  }
+
+  function selectEntities(state: TState): Record<EntityId, TEntity | undefined> {
+    const resolved = getSliceAndCache(state);
+    if (!resolved) {
+      return EMPTY_ENTITIES_MAP;
+    }
+    if (resolved.cache.entities !== undefined) {
+      return resolved.cache.entities;
+    }
+    const entities =
+      resolved.slice.entities && typeof resolved.slice.entities === 'object'
+        ? resolved.slice.entities
+        : EMPTY_ENTITIES_MAP;
+    resolved.cache.entities = entities;
+    return entities;
+  }
+
+  function selectWhere(
+    predicate: (entity: TEntity, id: EntityId) => boolean,
+    cacheKey?: string
+  ): (state: TState) => TEntity[] {
+    let effectiveKey: string;
+    if (cacheKey !== undefined) {
+      effectiveKey = `k:${cacheKey}`;
+    } else {
+      let assigned = predicateKeys.get(predicate);
+      if (assigned === undefined) {
+        assigned = `p:${++predicateCounter}`;
+        predicateKeys.set(predicate, assigned);
+      }
+      effectiveKey = assigned;
+    }
+
+    let hasLast = false;
+    let lastSlice: EntitySliceState<TEntity> | undefined;
+    let lastResult: TEntity[] | undefined;
+
+    return (state: TState): TEntity[] => {
+      const resolved = getSliceAndCache(state);
+      if (!resolved) {
+        return [];
+      }
+      if (hasLast && Object.is(resolved.slice, lastSlice)) {
+        return lastResult as TEntity[];
+      }
+      const cached = resolved.cache.where.get(effectiveKey);
+      if (cached !== undefined) {
+        hasLast = true;
+        lastSlice = resolved.slice;
+        lastResult = cached;
+        return cached;
+      }
+      const ids = Array.isArray(resolved.slice.ids) ? resolved.slice.ids : EMPTY_IDS;
+      const filtered: TEntity[] = [];
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        const entity = resolveEntity(resolved.slice, resolved.cache, id);
+        if (entity !== undefined && predicate(entity, id)) {
+          filtered.push(entity);
+        }
+      }
+      resolved.cache.where.set(effectiveKey, filtered);
+      hasLast = true;
+      lastSlice = resolved.slice;
+      lastResult = filtered;
+      return filtered;
+    };
+  }
+
   return {
     selectById,
     selectIds,
     selectTotal,
-    selectMany
+    selectMany,
+    selectAll,
+    selectEntities,
+    selectWhere
   };
 }

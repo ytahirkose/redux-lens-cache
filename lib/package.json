@@ -1,6 +1,6 @@
 {
   "name": "react-lens-cache",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Fine-grained, slice-aware Redux selector with LRU caching and React 18/19 useSyncExternalStore support.",
   "keywords": [
     "react",

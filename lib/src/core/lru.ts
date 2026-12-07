@@ -1,10 +1,12 @@
 export class LRU<K, V> {
   private limit: number;
   private map = new Map<K, V>();
+  private onEvict?: (key: K, value: V) => void;
 
-  constructor(limit = 200) {
+  constructor(limit = 200, onEvict?: (key: K, value: V) => void) {
     const safeLimit = Number.isFinite(limit) ? Math.floor(limit) : 200;
     this.limit = Math.max(1, safeLimit);
+    this.onEvict = onEvict;
   }
 
   get size(): number {
@@ -13,6 +15,10 @@ export class LRU<K, V> {
 
   has(k: K): boolean {
     return this.map.has(k);
+  }
+
+  peek(k: K): V | undefined {
+    return this.map.get(k);
   }
 
   get(k: K): V | undefined {
@@ -29,8 +35,10 @@ export class LRU<K, V> {
     }
     this.map.set(k, v);
     if (this.map.size > this.limit) {
-      const first = this.map.keys().next().value as K;
-      this.map.delete(first);
+      const firstKey = this.map.keys().next().value as K;
+      const firstValue = this.map.get(firstKey) as V;
+      this.map.delete(firstKey);
+      this.onEvict?.(firstKey, firstValue);
     }
   }
 

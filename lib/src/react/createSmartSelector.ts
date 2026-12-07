@@ -1,8 +1,12 @@
 import { LRU } from '../core/lru';
 
-export interface SmartSelectorOptions<K = any> {
+export interface SmartSelectorOptions<K = any, R = any> {
   key?: (...args: any[]) => K;
   cacheSize?: number;
+  /** Optional time-to-live (ms) after which cached entries expire */
+  ttl?: number;
+  /** Optional callback invoked when an entry is evicted due to cacheSize capacity */
+  onEvict?: (key: K, value: R) => void;
 }
 
 export interface SmartSelectorStats {
@@ -16,6 +20,15 @@ export interface SmartSelectorFunction<Args extends any[], R> {
   clearCache: () => void;
   readonly cacheSize: number;
   getStats: () => SmartSelectorStats;
+  /** Check whether an entry for the given arguments exists in cache (and is not TTL-expired) */
+  has: (...args: Args) => boolean;
+  /** Remove a specific cached entry by arguments; returns true if an entry was removed */
+  invalidate: (...args: Args) => boolean;
+}
+
+interface CacheEntry<R> {
+  value: R;
+  expiresAt: number | undefined;
 }
 
 let objectIdCounter = 0;
@@ -46,24 +59,36 @@ function defaultKey(...args: any[]): string {
   return args.map(serializeArg).join('|');
 }
 
-export function createSmartSelector<Args extends any[], R>(
+export function createSmartSelector<Args extends any[], R, K = any>(
   projector: (...args: Args) => R,
-  opts: SmartSelectorOptions = {}
+  opts: SmartSelectorOptions<K, R> = {}
 ): SmartSelectorFunction<Args, R> {
-  const cache = new LRU<any, R>(opts.cacheSize ?? 200);
+  const { ttl, onEvict } = opts;
+  const cache = new LRU<any, CacheEntry<R>>(
+    opts.cacheSize ?? 200,
+    onEvict ? (key, entry) => onEvict(key, entry.value) : undefined
+  );
   const keyFn = opts.key ?? defaultKey;
   let hits = 0;
   let misses = 0;
 
+  const isExpired = (entry: CacheEntry<R>): boolean =>
+    entry.expiresAt !== undefined && Date.now() >= entry.expiresAt;
+
   const smartSelector = ((...args: Args): R => {
     const k = keyFn(...args);
     if (cache.has(k)) {
-      hits++;
-      return cache.get(k) as R;
+      const entry = cache.peek(k)!;
+      if (!isExpired(entry)) {
+        hits++;
+        return cache.get(k)!.value;
+      }
+      cache.delete(k);
     }
     misses++;
     const res = projector(...args);
-    cache.set(k, res);
+    const expiresAt = ttl !== undefined ? Date.now() + ttl : undefined;
+    cache.set(k, { value: res, expiresAt });
     return res;
   }) as SmartSelectorFunction<Args, R>;
 
@@ -82,6 +107,22 @@ export function createSmartSelector<Args extends any[], R>(
     misses,
     size: cache.size
   });
+
+  smartSelector.has = (...args: Args): boolean => {
+    const k = keyFn(...args);
+    if (!cache.has(k)) return false;
+    const entry = cache.peek(k)!;
+    if (isExpired(entry)) {
+      cache.delete(k);
+      return false;
+    }
+    return true;
+  };
+
+  smartSelector.invalidate = (...args: Args): boolean => {
+    const k = keyFn(...args);
+    return cache.delete(k);
+  };
 
   return smartSelector;
 }
