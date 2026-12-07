@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 - 2026-12-07
+
+### Fixes
+- **Dynamic Conditional Slice Tracking (`useSmartSelector`):** Replaced render-time `trackAccessedSlices` + raw `selector` evaluation with a single-pass `evaluateAndTrackSlices` on initial snapshot or cache miss (slice version change, selector identity change, or explicit slice change). Newly discovered conditional slices are now tracked immediately without stale cache hits, while cache hits remain O(1) with zero Proxy allocations.
+
+### Features
+- **`LRU` Eviction Callback:** Added optional `onEvict?: (key: K, value: V) => void` parameter to `LRU` constructor (and `peek(k)` helper).
+- **`createSmartSelector` TTL, Eviction & Cache Controls:** Extended `SmartSelectorOptions` with optional `ttl?: number` (ms) and `onEvict?: (key: K, value: R) => void`, and added `.has(...args): boolean` and `.invalidate(...args): boolean` methods.
+- **`createEntityLens` Selectors:** Added `selectAll`, `selectEntities`, and `selectWhere(predicate, cacheKey?)` (memoized per slice object via `WeakMap` + `LRU`).
+
 ## 1.1.0 - 2026-12-05
 
 ### Features

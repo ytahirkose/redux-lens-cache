@@ -10,25 +10,25 @@ export interface UseSmartSelectorOptions<TSelected> {
   slice?: string | string[];
 }
 
-function trackAccessedSlices<S>(state: S, selector: (s: S) => any): string[] {
+function evaluateAndTrackSlices<S, TSelected>(
+  state: S,
+  selector: (s: S) => TSelected
+): { result: TSelected; slices: string[] } {
   if (!state || typeof state !== 'object') {
-    return ['__root__'];
+    return { result: selector(state), slices: ['__root__'] };
   }
   const accessed = new Set<string>();
-  try {
-    const proxy = new Proxy(state as Record<string | symbol, unknown>, {
-      get(target, prop, receiver) {
-        if (typeof prop === 'string') {
-          accessed.add(prop);
-        }
-        return Reflect.get(target, prop, receiver);
+  const proxy = new Proxy(state as Record<string | symbol, unknown>, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string') {
+        accessed.add(prop);
       }
-    });
-    selector(proxy as unknown as S);
-    return accessed.size > 0 ? Array.from(accessed) : ['__root__'];
-  } catch {
-    return ['__root__'];
-  }
+      return Reflect.get(target, prop, receiver);
+    }
+  });
+  const result = selector(proxy as unknown as S);
+  const slices = accessed.size > 0 ? Array.from(accessed) : ['__root__'];
+  return { result, slices };
 }
 
 function versionsMatch(a: number[] | undefined, b: number[]): boolean {
@@ -70,13 +70,10 @@ export function useSmartSelector<S = any, TSelected = any>(
         slices: Array.isArray(opts.slice) ? opts.slice : [opts.slice!]
       };
     }
-  } else if (
-    trackedSlicesRef.current.slices.length === 0 ||
-    trackedSlicesRef.current.key !== undefined
-  ) {
+  } else if (trackedSlicesRef.current.key !== undefined) {
     trackedSlicesRef.current = {
       key: undefined,
-      slices: trackAccessedSlices<S>(store.getState(), selector)
+      slices: []
     };
   }
 
@@ -86,6 +83,7 @@ export function useSmartSelector<S = any, TSelected = any>(
     versions?: number[];
     state?: S;
     selector?: (state: S) => TSelected;
+    sliceKey?: string;
   }>({
     hasValue: false
   });
@@ -96,22 +94,39 @@ export function useSmartSelector<S = any, TSelected = any>(
     const selectorChanged = lastRef.current.selector !== selector;
 
     if (lens) {
+      const needsDynamicTrack =
+        explicitSliceKey === undefined && trackedSlicesRef.current.slices.length === 0;
       const sliceKeys = trackedSlicesRef.current.slices;
-      const currentVersions = sliceKeys.map((k) => lens.sliceVersions.get(k) ?? 0);
+      let currentVersions = sliceKeys.map((k) => lens.sliceVersions.get(k) ?? 0);
 
       if (
         lastRef.current.hasValue &&
+        !needsDynamicTrack &&
         !selectorChanged &&
+        lastRef.current.sliceKey === explicitSliceKey &&
         versionsMatch(lastRef.current.versions, currentVersions)
       ) {
         return lastRef.current.sel as TSelected;
       }
 
-      const nextSel = selector(state);
+      let nextSel: TSelected;
+      if (explicitSliceKey === undefined) {
+        const tracked = evaluateAndTrackSlices<S, TSelected>(state, selector);
+        nextSel = tracked.result;
+        trackedSlicesRef.current = {
+          key: undefined,
+          slices: tracked.slices
+        };
+        currentVersions = tracked.slices.map((k) => lens.sliceVersions.get(k) ?? 0);
+      } else {
+        nextSel = selector(state);
+      }
+
       if (lastRef.current.hasValue && equality(lastRef.current.sel as TSelected, nextSel)) {
         lastRef.current.versions = currentVersions;
         lastRef.current.state = state;
         lastRef.current.selector = selector;
+        lastRef.current.sliceKey = explicitSliceKey;
         return lastRef.current.sel as TSelected;
       }
 
@@ -120,7 +135,8 @@ export function useSmartSelector<S = any, TSelected = any>(
         sel: nextSel,
         versions: currentVersions,
         state,
-        selector
+        selector,
+        sliceKey: explicitSliceKey
       };
       return nextSel;
     }
@@ -144,7 +160,7 @@ export function useSmartSelector<S = any, TSelected = any>(
       selector
     };
     return nextSel;
-  }, [store, selector, equality, lensStore]);
+  }, [store, selector, equality, lensStore, explicitSliceKey]);
 
   const subscribe = React.useCallback((notify: () => void) => store.subscribe(notify), [store]);
 
