@@ -1,18 +1,54 @@
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useMemo } from 'react';
 import { ReactReduxContext, ReactReduxContextValue } from 'react-redux';
+import type { StoreWithLens } from '../core/types';
+import { logLastDirty } from '../devtools/log';
 
-type Ctx = { dev?: { log?: boolean } };
-const LensCtx = createContext<Ctx | null>(null);
+export interface LensConfig {
+  dev?: {
+    /**
+     * When true, logs the top-level slices dirtied by every dispatch that changed state
+     * (via `logLastDirty`) to the console. Requires `applyLensEnhancer` on the store.
+     * Opt-in and independent of NODE_ENV — keep it off in production builds.
+     */
+    log?: boolean;
+    /** Console label used for dev logging (default `'lens'`). */
+    label?: string;
+  };
+}
 
-export function LensProvider({ children, dev }: React.PropsWithChildren<Ctx>) {
-  const rr = useContext(ReactReduxContext as React.Context<ReactReduxContextValue<any, any>>);
+export type LensProviderProps = React.PropsWithChildren<LensConfig>;
+
+const LensCtx = createContext<LensConfig | null>(null);
+
+export function LensProvider({ children, dev }: LensProviderProps) {
+  const rr = useContext(ReactReduxContext as React.Context<ReactReduxContextValue<any, any> | null>);
   if (!rr && typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') {
     console.warn('[react-lens-cache] ReactReduxContext not found. Wrap with <Provider store={...}>.');
   }
-  const value = useMemo(() => ({ dev }), [dev]);
+  const store = rr?.store as StoreWithLens | undefined;
+  const log = dev?.log === true;
+  const label = dev?.label ?? 'lens';
+
+  useEffect(() => {
+    if (!log || !store) return;
+    if (!store.__lens) {
+      console.warn('[react-lens-cache] dev.log is enabled but the store has no applyLensEnhancer().');
+      return;
+    }
+    return store.subscribe(() => {
+      if (store.__lens && store.__lens.lastDirty.size > 0) logLastDirty(store, label);
+    });
+  }, [log, label, store]);
+
+  const hasDev = dev !== undefined;
+  const value = useMemo<LensConfig>(
+    () => ({ dev: hasDev ? { log, label } : undefined }),
+    [hasDev, log, label]
+  );
   return <LensCtx.Provider value={value}>{children}</LensCtx.Provider>;
 }
 
-export function useLensConfig() {
+/** Returns the nearest `LensProvider` configuration (`{}` when there is none). */
+export function useLensConfig(): LensConfig {
   return useContext(LensCtx) ?? {};
 }

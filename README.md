@@ -59,13 +59,13 @@ const selectItem = createSmartSelector((items: Record<string, string>, id: strin
 
 | Export | Purpose |
 |--------|---------|
-| `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer` | Store enhancer tracking synchronous per-slice version diffs |
+| `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer` | Store enhancer tracking synchronous per-slice version diffs (`paths` whitelist; other keys share an `__other__` version) |
 | `createEntityLens(sliceKey, opts?)` | Normalized entity adapter selectors (`selectById`, `selectIds`, `selectTotal`, `selectMany`, `selectAll`, `selectEntities`, `selectWhere`) |
 | `useSmartSelector(selector, opts?)` | Slice-versioned React hook (`slice`, `shallow`, `equalityFn`) with dynamic conditional slice tracking |
 | `createTypedSmartSelectorHook<RootState>()` | Factory for pre-typed `useSmartSelector` hook |
-| `createSmartSelector(projector, opts?)` | LRU-cached selector (`cacheSize`, `ttl`, `onEvict`) with `.has()`, `.invalidate()`, `.getStats()`, `.cacheSize`, `.clearCache()` |
-| `LensProvider` / `useLensConfig` | Optional context provider for dev logging config |
-| `dispatchTransition(dispatch, fn)` | Wraps dispatches in React `startTransition` when available |
+| `createSmartSelector(projector, opts?)` | LRU-cached selector (`cacheSize`, `ttl`, `onEvict(key, value, reason)`) with `.has()`, `.invalidate()`, `.getStats()`, `.cacheSize`, `.clearCache()` |
+| `LensProvider` / `useLensConfig` | Optional provider; `dev={{ log: true }}` logs dirty slices (`logLastDirty`) after every state-changing dispatch |
+| `dispatchTransition(dispatch, work)` | Runs `work` (callback receiving `dispatch`, an action, or an action array) inside React `startTransition` |
 | `shallowEqual` / `diffTopLevel` / `LRU` / `logLastDirty` | Core equality, diffing, LRU, and debug utilities |
 
 ## Documentation & Links

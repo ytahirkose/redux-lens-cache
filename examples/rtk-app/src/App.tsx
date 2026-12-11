@@ -1,12 +1,14 @@
-import React from 'react'
-import { useSmartSelector } from 'react-lens-cache'
+import { createTypedSmartSelectorHook } from 'react-lens-cache'
 import { useDispatch } from 'react-redux'
 import { updateName, updateEmail, addProduct, toggleModal } from './store/slices/appSlice'
 import { LensProvider } from 'react-lens-cache'
+import type { RootState } from './store'
+
+const useAppSmartSelector = createTypedSmartSelectorHook<RootState>()
 
 function UserProfile() {
-  const name = useSmartSelector(state => state.user.name, { slice: 'user' })
-  const email = useSmartSelector(state => state.user.email, { slice: 'user' })
+  const name = useAppSmartSelector(state => state.user.name, { slice: 'user' })
+  const email = useAppSmartSelector(state => state.user.email, { slice: 'user' })
   const dispatch = useDispatch()
 
   return (
@@ -33,7 +35,7 @@ function UserProfile() {
 }
 
 function ProductList() {
-  const products = useSmartSelector(state => state.products.items, { slice: 'products' })
+  const products = useAppSmartSelector(state => state.products.items, { slice: 'products' })
   const dispatch = useDispatch()
 
   return (
@@ -52,7 +54,7 @@ function ProductList() {
 }
 
 function Modal() {
-  const isOpen = useSmartSelector(state => state.ui.modal.isOpen, { slice: 'ui' })
+  const isOpen = useAppSmartSelector(state => state.ui.modal.isOpen, { slice: 'ui' })
   const dispatch = useDispatch()
 
   if (!isOpen) return null

@@ -8,24 +8,41 @@ export interface EntitySliceState<TEntity, TId extends EntityId = EntityId> {
 }
 
 export interface EntityLensOptions {
-  /** Maximum number of cached lookups per slice version for selectById and selectMany (default: 500) */
+  /**
+   * Maximum number of cached entries per cache (default: 500). Caches are kept per slice
+   * *object* (a new cache starts whenever the slice reference changes): `selectById`
+   * lookups, `selectMany` arrays and `selectWhere` results. The same bound also applies to
+   * the memoized selector functions returned by `selectById(id)` / `selectMany(ids)`.
+   */
   maxSize?: number;
 }
 
 export interface EntityLens<TState, TEntity> {
-  /** O(1) slice-versioned lookup by entity ID; unrelated slice changes hit the cache without re-running. */
+  /**
+   * O(1) lookup by entity ID, memoized per slice object; unrelated slice changes hit the cache.
+   * The returned selector is cached per `id`, so `selectById(id)` is referentially stable and
+   * safe to call inline in render (e.g. `useSmartSelector(lens.selectById(id))`).
+   */
   selectById: (id: EntityId) => (state: TState) => TEntity | undefined;
   /** Returns the cached ID array for the entity slice. */
   selectIds: (state: TState) => Array<EntityId>;
   /** Returns the cached entity count for the entity slice. */
   selectTotal: (state: TState) => number;
-  /** Returns a stable cached array reference when the slice version and requested IDs have not changed. */
+  /**
+   * Returns a stable cached array reference while the slice object and requested IDs are unchanged.
+   * The returned selector is cached per ID list (by value), so it is stable across renders.
+   */
   selectMany: (ids: ReadonlyArray<EntityId>) => (state: TState) => TEntity[];
   /** Returns all entities in slice `ids` order, memoized per slice object. */
   selectAll: (state: TState) => TEntity[];
   /** Returns the entity dictionary (`entities`) for the slice. */
   selectEntities: (state: TState) => Record<EntityId, TEntity | undefined>;
-  /** Returns a memoized filtered entity list per slice object via WeakMap + cacheKey. */
+  /**
+   * Returns a memoized filtered entity list per slice object via WeakMap + cacheKey.
+   * The result cache is keyed by `cacheKey` (or the predicate's identity when omitted);
+   * the returned selector function itself is NOT cached, so hoist it (module scope or
+   * `useMemo`) to avoid creating a new selector on every render.
+   */
   selectWhere: (
     predicate: (entity: TEntity, id: EntityId) => boolean,
     cacheKey?: string
@@ -59,7 +76,7 @@ function serializeIdList(ids: ReadonlyArray<EntityId>): string {
 }
 
 /**
- * Creates slice-versioned, WeakMap + LRU-cached selectors for Redux Toolkit
+ * Creates WeakMap + LRU-cached selectors (memoized per slice object reference) for Redux Toolkit
  * `createEntityAdapter` normalized slices (`{ ids, entities }`).
  */
 export function createEntityLens<
@@ -111,7 +128,20 @@ export function createEntityLens<
     return entity;
   }
 
+  const byIdSelectors = new LRU<string, (state: TState) => TEntity | undefined>(maxSize);
+  const manySelectors = new LRU<string, (state: TState) => TEntity[]>(maxSize);
+
   function selectById(id: EntityId): (state: TState) => TEntity | undefined {
+    const key = serializeEntityId(id);
+    let selector = byIdSelectors.get(key);
+    if (!selector) {
+      selector = createByIdSelector(id);
+      byIdSelectors.set(key, selector);
+    }
+    return selector;
+  }
+
+  function createByIdSelector(id: EntityId): (state: TState) => TEntity | undefined {
     let hasLast = false;
     let lastSlice: EntitySliceState<TEntity> | undefined;
     let lastResult: TEntity | undefined;
@@ -163,6 +193,18 @@ export function createEntityLens<
   function selectMany(ids: ReadonlyArray<EntityId>): (state: TState) => TEntity[] {
     const requestedIds = Array.from(ids);
     const cacheKey = serializeIdList(requestedIds);
+    let selector = manySelectors.get(cacheKey);
+    if (!selector) {
+      selector = createManySelector(requestedIds, cacheKey);
+      manySelectors.set(cacheKey, selector);
+    }
+    return selector;
+  }
+
+  function createManySelector(
+    requestedIds: ReadonlyArray<EntityId>,
+    cacheKey: string
+  ): (state: TState) => TEntity[] {
     let hasLast = false;
     let lastSlice: EntitySliceState<TEntity> | undefined;
     let lastResult: TEntity[] | undefined;

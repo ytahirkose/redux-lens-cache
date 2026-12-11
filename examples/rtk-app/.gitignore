@@ -22,3 +22,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# TypeScript build artifacts (tsc must never emit next to sources: Vite would
+# resolve the emitted .js before the .ts/.tsx sources)
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+src/App.js
+src/main.js
+src/store.js

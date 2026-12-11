@@ -3,11 +3,9 @@ import { applyRTKLensEnhancer } from 'react-lens-cache'
 import appSlice from './store/slices/appSlice'
 
 export const store = configureStore({
-  reducer: {
-    user: appSlice.reducer,
-    products: appSlice.reducer,
-    ui: appSlice.reducer,
-  },
+  // appSlice owns the whole `{ user, products, ui }` state; Immer's structural sharing keeps
+  // untouched top-level keys referentially stable, so per-slice versions still work.
+  reducer: appSlice.reducer,
   enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
 })
 

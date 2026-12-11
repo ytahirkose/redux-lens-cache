@@ -1,5 +1,34 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+- **`applyLensEnhancer({ paths })`:** top-level keys outside the whitelist previously never received a version, so selectors reading them stayed at version `0` and served stale values forever. Non-whitelisted changes now bump a shared `__other__` catch-all version that those selectors depend on (`LensMeta.paths` exposes the whitelist).
+- **`useSmartSelector`:** `getSnapshot` is now a pure, closure-memoized function of (state, slice versions, selector, slice hint); refs are only written in an effect after commit, so discarded concurrent renders no longer corrupt the cache. A stable selector no longer recomputes when only an inline `equalityFn` changes.
+- **`useSmartSelector` auto-tracking:** `'key' in state` is now tracked, enumerating the state (`Object.keys`, spread) depends on the whole state, and a selector returning the state itself (`s => s`) gets the real state instead of the internal tracking Proxy.
+- **`createSmartSelector` keys:** distinct Symbols with the same description (`Symbol('a')`) no longer collide, and `-0` / `0` are now distinct keys (`Object.is` semantics).
+- **`createSmartSelector` TTL:** expired entries are pruned on cache writes, `.cacheSize` and `.getStats()` (so they no longer count toward capacity or push live entries out).
+- **`lastDirty`:** a dispatch that does not change state now clears `store.__lens.lastDirty` instead of keeping the previous dispatch's slices.
+- **Package `exports`:** CommonJS consumers now resolve `./dist/index.d.cts` types (`require` condition) instead of the ESM `.d.ts`; `./package.json` is exported.
+- **Peer dependencies:** removed `react-dom` (never imported by the library).
+- **Package contents:** `lib/LICENSE` added so the published tarball actually ships the license listed in `files`.
+- **Example app (`examples/rtk-app`):** removed stale `tsc`-emitted `src/App.js`, `src/main.js`, `src/store.js` and `vite.config.js` (Vite resolved `./App`/`./store` to these `.js` files ahead of the `.tsx`/`.ts` sources); `tsconfig.json` now uses project references so `tsc -b` no longer emits next to sources; fixed `store.ts` (the same slice reducer was mounted under three keys) and the TS errors this exposed; ignored the generated files.
+
+### Features
+- **`LensProvider dev={{ log: true, label? }}`** is now wired: it logs the dirty slices (`logLastDirty`) after every state-changing dispatch. `useLensConfig()` returns the normalized config.
+- **`dispatchTransition(dispatch, work)`:** `work` may be a callback that now receives `dispatch`, a single action, or an array of actions. Existing zero-argument callbacks keep working.
+- **`createEntityLens`:** `selectById(id)` and `selectMany(ids)` return cached, referentially stable selectors per argument (bounded by `maxSize`), so inline use in render no longer creates a new selector each time.
+- **`LRU.keys()`** iterator; new exported types `SmartSelectorEvictReason`, `TransitionWork`, `LensConfig`, `LensProviderProps`.
+
+### Behaviour changes
+- `createSmartSelector` `onEvict` now fires for every removal with a third `reason` argument: `'capacity' | 'expired' | 'invalidated' | 'cleared'` (previously capacity evictions only).
+- `dispatchTransition` callbacks receive `dispatch` as their first argument; non-function values are dispatched.
+- With `paths`, selectors reading non-whitelisted keys now update (and recompute when any non-whitelisted key changes).
+
+### Docs
+- GUIDE API tables now cover `selectAll`, `selectEntities`, `selectWhere`, `ttl`, `onEvict`, `has`, `invalidate`, `LensProvider` and `dispatchTransition`; entity caches are documented as per slice *object* (not per version); dev logging is documented as actually wired.
+- Root `CHANGELOG.md` and `lib/CHANGELOG.md` are reconciled (identical).
+
 ## 1.2.0 - 2026-12-07
 
 ### Fixes
@@ -40,4 +69,4 @@
 - Added `createTypedSmartSelectorHook<RootState>()` for ergonomic TypeScript usage.
 - Added `slice?: string | string[]` multi-slice hint support in `useSmartSelector`.
 - Added `.clearCache()`, `.cacheSize`, `.getStats()` on `createSmartSelector` and `.has()`, `.delete()`, `.clear()`, `.size` on `LRU`.
-- Standardized package `exports` map and added a full Vitest + React Testing Library test suite.
+- Removed duplicate root source files, standardized package `exports` map, and added a full Vitest + React Testing Library test suite.

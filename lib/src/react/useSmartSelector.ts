@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { ReactReduxContext, type ReactReduxContextValue } from 'react-redux';
-import type { StoreWithLens } from '../core/types';
+import { ROOT_KEY, sliceVersion, type LensMeta, type StoreWithLens } from '../core/types';
 import { shallowEqual as defaultShallow } from '../core/shallow';
 
 export interface UseSmartSelectorOptions<TSelected> {
@@ -15,28 +15,67 @@ function evaluateAndTrackSlices<S, TSelected>(
   selector: (s: S) => TSelected
 ): { result: TSelected; slices: string[] } {
   if (!state || typeof state !== 'object') {
-    return { result: selector(state), slices: ['__root__'] };
+    return { result: selector(state), slices: [ROOT_KEY] };
   }
   const accessed = new Set<string>();
-  const proxy = new Proxy(state as Record<string | symbol, unknown>, {
-    get(target, prop, receiver) {
-      if (typeof prop === 'string') {
-        accessed.add(prop);
-      }
-      return Reflect.get(target, prop, receiver);
+  let tracking = true;
+  let wholeState = false;
+  const target = state as Record<string | symbol, unknown>;
+  const proxy = new Proxy(target, {
+    get(t, prop, receiver) {
+      if (tracking && typeof prop === 'string') accessed.add(prop);
+      return Reflect.get(t, prop, receiver);
+    },
+    has(t, prop) {
+      if (tracking && typeof prop === 'string') accessed.add(prop);
+      return Reflect.has(t, prop);
+    },
+    ownKeys(t) {
+      // Enumerating keys (Object.keys, spread, for..in) depends on the whole state shape.
+      if (tracking) wholeState = true;
+      return Reflect.ownKeys(t);
+    },
+    getOwnPropertyDescriptor(t, prop) {
+      if (tracking && typeof prop === 'string') accessed.add(prop);
+      return Reflect.getOwnPropertyDescriptor(t, prop);
     }
   });
-  const result = selector(proxy as unknown as S);
-  const slices = accessed.size > 0 ? Array.from(accessed) : ['__root__'];
+  let result = selector(proxy as unknown as S);
+  tracking = false;
+  // Never leak the tracking proxy to callers (e.g. `s => s`).
+  if ((result as unknown) === proxy) result = state as unknown as TSelected;
+  if (wholeState) accessed.add(ROOT_KEY);
+  const slices = accessed.size > 0 ? Array.from(accessed) : [ROOT_KEY];
   return { result, slices };
 }
 
-function versionsMatch(a: number[] | undefined, b: number[]): boolean {
-  if (!a || a.length !== b.length) return false;
+function readVersions(lens: LensMeta, slices: string[]): number[] {
+  const out = new Array<number>(slices.length);
+  for (let i = 0; i < slices.length; i++) out[i] = sliceVersion(lens, slices[i]);
+  return out;
+}
+
+function versionsMatch(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
   for (let i = 0; i < b.length; i++) {
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+interface Memo<S, TSelected> {
+  sel: TSelected;
+  state: S;
+  slices: string[];
+  versions: number[];
+}
+
+interface Committed<S, TSelected> {
+  hasValue: boolean;
+  value?: TSelected;
+  memo?: Memo<S, TSelected>;
+  selector?: (state: S) => TSelected;
+  sliceKey?: string;
 }
 
 export function useSmartSelector<S = any, TSelected = any>(
@@ -48,123 +87,91 @@ export function useSmartSelector<S = any, TSelected = any>(
     throw new Error('[react-lens-cache] useSmartSelector must be used under react-redux <Provider>.');
   }
   const { store } = rr;
-  const lensStore = store as unknown as StoreWithLens<S>;
 
   const equality: (a: TSelected, b: TSelected) => boolean = opts.shallow
     ? (defaultShallow as any)
     : (opts.equalityFn ?? Object.is);
 
-  const explicitSliceKey = Array.isArray(opts.slice)
-    ? opts.slice.join('\0')
-    : opts.slice;
+  const explicitSlices = opts.slice === undefined
+    ? undefined
+    : Array.isArray(opts.slice) ? opts.slice : [opts.slice];
+  const explicitSliceKey = explicitSlices ? explicitSlices.join('\0') : undefined;
 
-  const trackedSlicesRef = React.useRef<{ key: string | undefined; slices: string[] }>({
-    key: undefined,
-    slices: []
-  });
+  // Last value that React actually committed. Written only in an effect (never during
+  // render) and used to keep references stable when the memoized snapshot is rebuilt.
+  const committedRef = React.useRef<Committed<S, TSelected>>({ hasValue: false });
 
-  if (explicitSliceKey !== undefined) {
-    if (trackedSlicesRef.current.key !== explicitSliceKey) {
-      trackedSlicesRef.current = {
-        key: explicitSliceKey,
-        slices: Array.isArray(opts.slice) ? opts.slice : [opts.slice!]
-      };
-    }
-  } else if (trackedSlicesRef.current.key !== undefined) {
-    trackedSlicesRef.current = {
-      key: undefined,
-      slices: []
+  // `getSnapshot` is a pure function of (store state, slice versions, selector, slice hint):
+  // its memo lives in the closure, so renders that React discards never mutate shared refs.
+  const { getSnapshot, getMemo } = React.useMemo(() => {
+    const lensStore = store as unknown as StoreWithLens<S>;
+    const fixedSlices = explicitSliceKey === undefined ? undefined : explicitSlices!;
+    const committed = committedRef.current;
+    // Reuse the committed memo when selector & slice hint are unchanged (e.g. only a new
+    // inline `equalityFn` was passed), so no recomputation happens.
+    let memo: Memo<S, TSelected> | undefined =
+      committed.hasValue && committed.selector === selector && committed.sliceKey === explicitSliceKey
+        ? committed.memo
+        : undefined;
+    const hasPrev = committed.hasValue;
+    const prevValue = committed.value as TSelected;
+
+    const settle = (next: TSelected): TSelected => {
+      if (memo) return equality(memo.sel, next) ? memo.sel : next;
+      if (hasPrev) return equality(prevValue, next) ? prevValue : next;
+      return next;
     };
-  }
 
-  const lastRef = React.useRef<{
-    hasValue: boolean;
-    sel?: TSelected;
-    versions?: number[];
-    state?: S;
-    selector?: (state: S) => TSelected;
-    sliceKey?: string;
-  }>({
-    hasValue: false
-  });
+    const snapshot = (): TSelected => {
+      const state = store.getState();
+      const lens = lensStore.__lens;
 
-  const getSnapshot = React.useCallback(() => {
-    const state = store.getState();
-    const lens = lensStore.__lens;
-    const selectorChanged = lastRef.current.selector !== selector;
-
-    if (lens) {
-      const needsDynamicTrack =
-        explicitSliceKey === undefined && trackedSlicesRef.current.slices.length === 0;
-      const sliceKeys = trackedSlicesRef.current.slices;
-      let currentVersions = sliceKeys.map((k) => lens.sliceVersions.get(k) ?? 0);
-
-      if (
-        lastRef.current.hasValue &&
-        !needsDynamicTrack &&
-        !selectorChanged &&
-        lastRef.current.sliceKey === explicitSliceKey &&
-        versionsMatch(lastRef.current.versions, currentVersions)
-      ) {
-        return lastRef.current.sel as TSelected;
+      if (lens) {
+        if (memo && versionsMatch(memo.versions, readVersions(lens, memo.slices))) {
+          return memo.sel;
+        }
+        let next: TSelected;
+        let slices: string[];
+        if (fixedSlices) {
+          next = selector(state);
+          slices = fixedSlices;
+        } else {
+          const tracked = evaluateAndTrackSlices<S, TSelected>(state, selector);
+          next = tracked.result;
+          slices = tracked.slices;
+        }
+        const sel = settle(next);
+        memo = { sel, state, slices, versions: readVersions(lens, slices) };
+        return sel;
       }
 
-      let nextSel: TSelected;
-      if (explicitSliceKey === undefined) {
-        const tracked = evaluateAndTrackSlices<S, TSelected>(state, selector);
-        nextSel = tracked.result;
-        trackedSlicesRef.current = {
-          key: undefined,
-          slices: tracked.slices
-        };
-        currentVersions = tracked.slices.map((k) => lens.sliceVersions.get(k) ?? 0);
-      } else {
-        nextSel = selector(state);
-      }
-
-      if (lastRef.current.hasValue && equality(lastRef.current.sel as TSelected, nextSel)) {
-        lastRef.current.versions = currentVersions;
-        lastRef.current.state = state;
-        lastRef.current.selector = selector;
-        lastRef.current.sliceKey = explicitSliceKey;
-        return lastRef.current.sel as TSelected;
-      }
-
-      lastRef.current = {
-        hasValue: true,
-        sel: nextSel,
-        versions: currentVersions,
-        state,
-        selector,
-        sliceKey: explicitSliceKey
-      };
-      return nextSel;
-    }
-
-    // Fallback when store does not have applyLensEnhancer installed
-    if (lastRef.current.hasValue && !selectorChanged && Object.is(lastRef.current.state, state)) {
-      return lastRef.current.sel as TSelected;
-    }
-
-    const nextSel = selector(state);
-    if (lastRef.current.hasValue && equality(lastRef.current.sel as TSelected, nextSel)) {
-      lastRef.current.state = state;
-      lastRef.current.selector = selector;
-      return lastRef.current.sel as TSelected;
-    }
-
-    lastRef.current = {
-      hasValue: true,
-      sel: nextSel,
-      state,
-      selector
+      // Fallback when store does not have applyLensEnhancer installed
+      if (memo && Object.is(memo.state, state)) return memo.sel;
+      const sel = settle(selector(state));
+      memo = { sel, state, slices: [], versions: [] };
+      return sel;
     };
-    return nextSel;
-  }, [store, selector, equality, lensStore, explicitSliceKey]);
+
+    return { getSnapshot: snapshot, getMemo: () => memo };
+    // `explicitSlices` is intentionally represented by `explicitSliceKey` in the deps.
+  }, [store, selector, explicitSliceKey, equality]);
 
   const subscribe = React.useCallback((notify: () => void) => store.subscribe(notify), [store]);
 
-  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const value = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  React.useEffect(() => {
+    const memo = getMemo();
+    committedRef.current = {
+      hasValue: true,
+      value,
+      memo: memo && Object.is(memo.sel, value) ? memo : undefined,
+      selector,
+      sliceKey: explicitSliceKey
+    };
+  }, [value, getMemo, selector, explicitSliceKey]);
+
+  return value;
 }
 
 /**

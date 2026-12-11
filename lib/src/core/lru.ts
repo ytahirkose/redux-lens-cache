@@ -42,6 +42,11 @@ export class LRU<K, V> {
     }
   }
 
+  /** Iterates keys from least- to most-recently used (does not affect recency). */
+  keys(): IterableIterator<K> {
+    return this.map.keys();
+  }
+
   delete(k: K): boolean {
     return this.map.delete(k);
   }
