@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-13
+
 ### Fixes
 - **`applyLensEnhancer({ paths })`:** top-level keys outside the whitelist previously never received a version, so selectors reading them stayed at version `0` and served stale values forever. Non-whitelisted changes now bump a shared `__other__` catch-all version that those selectors depend on (`LensMeta.paths` exposes the whitelist).
 - **`useSmartSelector`:** `getSnapshot` is now a pure, closure-memoized function of (state, slice versions, selector, slice hint); refs are only written in an effect after commit, so discarded concurrent renders no longer corrupt the cache. A stable selector no longer recomputes when only an inline `equalityFn` changes.
