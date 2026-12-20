@@ -1,6 +1,13 @@
 import type { Action, Reducer, StoreEnhancer, StoreEnhancerStoreCreator } from 'redux';
 import { diffTopLevel, isObjectLike } from '../core/shallow';
-import { OTHER_SLICES_KEY, ROOT_KEY, type LensMeta, type StoreWithLens } from '../core/types';
+import {
+  OTHER_SLICES_KEY,
+  ROOT_KEY,
+  lensMetricsRegistry,
+  type InternalLensMetrics,
+  type LensMeta,
+  type StoreWithLens
+} from '../core/types';
 
 export interface LensEnhancerOptions {
   /**
@@ -12,17 +19,25 @@ export interface LensEnhancerOptions {
   paths?: string[];
 }
 
+const hasOwn = Object.prototype.hasOwnProperty;
+
 function bump(meta: LensMeta, key: string): void {
   meta.sliceVersions.set(key, (meta.sliceVersions.get(key) ?? 0) + 1);
 }
 
 function otherKeysChanged(prev: unknown, next: unknown, paths: ReadonlySet<string>): boolean {
   if (!isObjectLike(prev) || !isObjectLike(next)) return true;
-  for (const k in next) {
-    if (!paths.has(k) && !Object.is(prev[k], next[k])) return true;
+  const nextKeys = Object.keys(next);
+  for (let i = 0; i < nextKeys.length; i++) {
+    const k = nextKeys[i];
+    if (paths.has(k)) continue;
+    if (!hasOwn.call(prev, k) || !Object.is(prev[k], next[k])) return true;
   }
-  for (const k in prev) {
-    if (!paths.has(k) && !(k in next)) return true;
+  const prevKeys = Object.keys(prev);
+  for (let i = 0; i < prevKeys.length; i++) {
+    const k = prevKeys[i];
+    if (paths.has(k)) continue;
+    if (!hasOwn.call(next, k)) return true;
   }
   return false;
 }
@@ -43,11 +58,20 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
         lastDirty: new Set<string>(),
         paths
       };
+      const metrics: InternalLensMetrics = {
+        totalDispatches: 0,
+        noopDispatches: 0,
+        sliceDirtyCounts: new Map<string, number>()
+      };
+      lensMetricsRegistry.set(meta, metrics);
+
+      let ready = false;
 
       const wrapReducer = <P>(targetReducer: Reducer<S, A, P>): Reducer<S, A, P> => {
         return (state: S | P | undefined, action: A): S => {
           const nextState = targetReducer(state, action);
-          if (state === undefined) return nextState;
+          if (!ready) return nextState;
+          metrics.totalDispatches++;
           // Update slice versions synchronously during reduction BEFORE Redux notifies subscribers
           if (!Object.is(nextState, state)) {
             meta.version++;
@@ -56,25 +80,38 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
               dirty.push(OTHER_SLICES_KEY);
             }
             meta.lastDirty = new Set(dirty);
-            for (const k of dirty) bump(meta, k);
+            for (const k of dirty) {
+              bump(meta, k);
+              metrics.sliceDirtyCounts.set(k, (metrics.sliceDirtyCounts.get(k) ?? 0) + 1);
+            }
             if (!meta.lastDirty.has(ROOT_KEY)) bump(meta, ROOT_KEY);
-          } else if (meta.lastDirty.size > 0) {
-            // A no-op dispatch dirtied nothing; do not keep reporting the previous dispatch.
-            meta.lastDirty = new Set();
+          } else {
+            metrics.noopDispatches++;
+            if (meta.lastDirty.size > 0) {
+              // A no-op dispatch dirtied nothing; do not keep reporting the previous dispatch.
+              meta.lastDirty = new Set();
+            }
           }
           return nextState;
         };
       };
 
       const store = createStore(wrapReducer(reducer), preloadedState) as StoreWithLens<S, A>;
+      ready = true;
       store.__lens = meta;
 
       const baseReplaceReducer = store.replaceReducer;
       store.replaceReducer = (nextReducer: Reducer<S, A, S>) => {
-        meta.version++;
-        bump(meta, ROOT_KEY);
-        if (paths) bump(meta, OTHER_SLICES_KEY);
-        return baseReplaceReducer(wrapReducer(nextReducer));
+        const versionBefore = meta.version;
+        const result = baseReplaceReducer(wrapReducer(nextReducer));
+        if (meta.version === versionBefore) {
+          meta.version++;
+          bump(meta, ROOT_KEY);
+          if (paths) bump(meta, OTHER_SLICES_KEY);
+        } else if (paths && !meta.lastDirty.has(OTHER_SLICES_KEY)) {
+          bump(meta, OTHER_SLICES_KEY);
+        }
+        return result;
       };
 
       return store;

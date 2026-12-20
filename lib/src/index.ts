@@ -16,11 +16,19 @@ export type {
   SmartSelectorOptions,
   SmartSelectorStats,
   SmartSelectorFunction,
-  SmartSelectorEvictReason
+  SmartSelectorEvictReason,
+  SmartSelectorMemoizeMode
 } from './react/createSmartSelector';
+export { createProxySelector } from './core/createProxySelector';
+export type {
+  ProxySelectorOptions,
+  ProxySelectorFunction
+} from './core/createProxySelector';
 export { dispatchTransition } from './transition/dispatchTransition';
 export type { TransitionWork } from './transition/dispatchTransition';
 export { shallowEqual, diffTopLevel } from './core/shallow';
 export { LRU } from './core/lru';
 export { logLastDirty } from './devtools/log';
+export { getLensMetrics } from './devtools/metrics';
+export type { LensMetrics } from './devtools/metrics';
 export type { StoreWithLens, LensMeta, SliceKey } from './core/types';

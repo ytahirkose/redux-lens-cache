@@ -59,8 +59,9 @@ interface SliceCache<TEntity> {
   where: LRU<string, TEntity[]>;
 }
 
-const EMPTY_IDS: Array<EntityId> = [];
-const EMPTY_ENTITIES_MAP: Record<EntityId, never> = {};
+const hasOwn = Object.prototype.hasOwnProperty;
+const EMPTY_IDS: Array<EntityId> = Object.freeze([]) as unknown as Array<EntityId>;
+const EMPTY_ENTITIES_MAP: Record<EntityId, never> = Object.freeze({}) as Record<EntityId, never>;
 
 function serializeEntityId(id: EntityId): string {
   return typeof id === 'number' ? `n:${id}` : `s${id.length}:${id}`;
@@ -98,6 +99,9 @@ export function createEntityLens<
     if (!state || typeof state !== 'object') {
       return undefined;
     }
+    if (!hasOwn.call(state, sliceKey)) {
+      return undefined;
+    }
     const rawSlice = (state as Record<keyof TState, unknown>)[sliceKey];
     if (!rawSlice || typeof rawSlice !== 'object') {
       return undefined;
@@ -123,7 +127,10 @@ export function createEntityLens<
     if (cache.byId.has(id)) {
       return cache.byId.get(id);
     }
-    const entity = slice.entities ? slice.entities[id] : undefined;
+    const entity =
+      slice.entities && typeof slice.entities === 'object' && hasOwn.call(slice.entities, id)
+        ? slice.entities[id]
+        : undefined;
     cache.byId.set(id, entity);
     return entity;
   }

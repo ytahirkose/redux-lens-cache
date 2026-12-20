@@ -372,12 +372,28 @@ Redux store enhancer attaching synchronous slice-version metadata (`store.__lens
 
 Runs `work` inside `React.startTransition`. `work` is a callback `(dispatch) => void`, an action, or an array of actions.
 
+### `createProxySelector(selector, options?)`
+
+Creates a deep read-only Proxy-tracked selector (`proxy-memoize` parity) that records only the nested properties accessed during execution — ideal for high-frequency AI streaming UIs where unrelated sibling fields mutate inside the same slice.
+
+| Option / Member | Type | Description |
+|-----------------|------|-------------|
+| `maxSize` | `number` | Max cached snapshots in `'lru'` mode (default `10`) |
+| `memoize` | `'lru' \| 'weakmap'` | `'lru'` (default) or GC-friendly `'weakmap'` root cache with single last-access-tree fast path |
+| `equalityFn` | `(a: R, b: R) => boolean` | Preserves previous result reference on equal recompute (default `Object.is`) |
+| `.getStats()` | `() => { hits, misses, size }` | Cache telemetry (`size` is `0` in `'weakmap'` mode) |
+| `.clearCache()` | `() => void` | Clears cached entries and resets hit/miss counters |
+
+### `getLensMetrics(store)`
+
+Returns a defensive, JSON-serializable snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns a zeroed snapshot gracefully for stores without `applyLensEnhancer`.
+
 ### Utilities & Debug
 
-- **`shallowEqual(a, b)`**: Shallow object equality helper.
-- **`diffTopLevel(prev, next, paths?)`**: Returns changed top-level slice keys between two state objects.
+- **`shallowEqual(a, b)`**: Shallow equality helper (handles arrays vs objects, `Date`, `RegExp`, `Map`, `Set`, and plain objects).
+- **`diffTopLevel(prev, next, paths?)`**: Returns changed own top-level slice keys between two state objects (returns `['__root__']` for primitives and non-plain built-ins).
 - **`LRU<K, V>`**: Standalone bounded LRU cache (`new LRU(limit?, onEvict?)`) with `.get()`, `.peek()`, `.set()`, `.has()`, `.delete()`, `.clear()`, `.keys()`, `.size`.
-- **`logLastDirty(store, label?)`**: Logs `store.__lens.lastDirty` slice keys for debugging.
+- **`logLastDirty(store, label?)`**: Logs `store.__lens.lastDirty` slice keys for debugging (safely no-ops when `store` or `__lens` is missing).
 
 ---
 

@@ -2,14 +2,69 @@ export function isObjectLike(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null;
 }
 
+export function isPlainObjectOrArray(x: unknown): x is Record<PropertyKey, unknown> {
+  if (typeof x !== 'object' || x === null) return false;
+  if (Array.isArray(x)) return true;
+  const proto = Object.getPrototypeOf(x);
+  return proto === Object.prototype || proto === null;
+}
+
+const hasOwn = Object.prototype.hasOwnProperty;
+
+function isSpecialBuiltin(x: object): boolean {
+  return (
+    x instanceof Date ||
+    x instanceof RegExp ||
+    x instanceof Map ||
+    x instanceof Set ||
+    x instanceof ArrayBuffer ||
+    ArrayBuffer.isView(x)
+  );
+}
+
 export function shallowEqual(a: any, b: any): boolean {
   if (Object.is(a, b)) return true;
   if (!isObjectLike(a) || !isObjectLike(b)) return false;
+
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (hasOwn.call(a, i) !== hasOwn.call(b, i)) return false;
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime());
+  }
+
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return a instanceof RegExp && b instanceof RegExp && a.source === b.source && a.flags === b.flags;
+  }
+
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+    for (const [k, v] of a) {
+      if (!b.has(k) || !Object.is(v, b.get(k))) return false;
+    }
+    return true;
+  }
+
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+    for (const v of a) {
+      if (!b.has(v)) return false;
+    }
+    return true;
+  }
+
   const aKeys = Object.keys(a);
   const bKeys = Object.keys(b);
   if (aKeys.length !== bKeys.length) return false;
   for (const k of aKeys) {
-    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (!hasOwn.call(b, k)) return false;
     if (!Object.is(a[k], b[k])) return false;
   }
   return true;
@@ -21,13 +76,24 @@ export function diffTopLevel(prev: any, next: any, paths?: string[]): string[] {
   const dirty: string[] = [];
   if (paths && paths.length > 0) {
     for (const k of paths) {
-      if (!Object.is(prev[k], next[k])) dirty.push(k);
+      const prevHas = hasOwn.call(prev, k);
+      const nextHas = hasOwn.call(next, k);
+      if (prevHas !== nextHas || (prevHas && !Object.is(prev[k], next[k]))) {
+        dirty.push(k);
+      }
     }
     return dirty;
   }
+  if (isSpecialBuiltin(prev) || isSpecialBuiltin(next)) {
+    return ['__root__'];
+  }
   const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
   for (const k of keys) {
-    if (!Object.is(prev[k], next[k])) dirty.push(k);
+    const prevHas = hasOwn.call(prev, k);
+    const nextHas = hasOwn.call(next, k);
+    if (prevHas !== nextHas || (prevHas && !Object.is(prev[k], next[k]))) {
+      dirty.push(k);
+    }
   }
   return dirty;
 }

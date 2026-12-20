@@ -1,7 +1,7 @@
 {
   "name": "react-lens-cache",
-  "version": "1.3.0",
-  "description": "Fine-grained, slice-aware Redux selector with LRU caching and React 18/19 useSyncExternalStore support.",
+  "version": "1.4.0",
+  "description": "Fine-grained, slice-aware Redux selector with proxy property tracking, WeakMap/LRU caching, entity lenses, metrics, and React 18/19 useSyncExternalStore support.",
   "keywords": [
     "react",
     "redux",
@@ -17,7 +17,14 @@
     "concurrent",
     "typescript",
     "hooks",
-    "state-management"
+    "state-management",
+    "proxy-memoize",
+    "reselect",
+    "weakmap",
+    "lru",
+    "streaming",
+    "ai",
+    "metrics"
   ],
   "license": "MIT",
   "author": {
@@ -49,6 +56,7 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./llms.txt": "./llms.txt",
     "./package.json": "./package.json"
   },
   "peerDependencies": {
@@ -93,6 +101,10 @@
   },
   "files": [
     "dist",
+    "llms.txt",
+    "AGENTS.md",
+    "SECURITY.md",
+    "skills/react-lens-cache/SKILL.md",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

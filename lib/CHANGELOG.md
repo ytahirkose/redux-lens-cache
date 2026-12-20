@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+### Features
+- **`createProxySelector(selector, options?)`** (`proxy-memoize` parity): Tracks only accessed nested properties with a read-only `Proxy`, reusing memoized results when unrelated sibling keys or high-frequency AI streaming buffers mutate. Supports `maxSize` (default `10`), `memoize: 'lru' | 'weakmap'`, `equalityFn`, `.clearCache()`, and `.getStats()`. Safely handles frozen/sealed RTK/Immer state via shadow copies, Proxy invariants, cyclic inputs/outputs, `in` / `Object.keys` / spread / `getOwnPropertyDescriptor` / `getPrototypeOf`, non-proxyable built-ins (`Map`, `Set`, `Date`, `RegExp`, `ArrayBuffer`, typed arrays, private-field class instances), and proxy unwrapping with `compareRef` identity invalidation.
+- **`memoize?: 'lru' | 'weakmap'` on `createSmartSelector`** (Reselect v5 parity): Adds GC-friendly WeakMap-trie memoization keyed by object/function/unique-symbol references with safe `Map` + `-0` branch fallback for primitives. Keeps `'lru'` as the default (100% backwards-compatible).
+- **`getLensMetrics(store)`**: Returns a defensive, JSON-serializable snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` backed by a `WeakMap<LensMeta, InternalLensMetrics>`. Returns a zeroed snapshot gracefully for stores without `applyLensEnhancer` (or `null`/`undefined`).
+- **AI Discoverability & Trust Files**: Added `llms.txt` (exported at `react-lens-cache/llms.txt`), `AGENTS.md`, `SECURITY.md`, and `skills/react-lens-cache/SKILL.md` at both repo root and inside `lib/` (shipped in the npm tarball).
+
+### Fixes & Security Hardening
+- **RSC / Next.js App Router directive:** Added `"use client";` banner at byte 0 of both `dist/index.js` and `dist/index.cjs`.
+- **`createEntityLens` prototype safety:** Guarded slice lookup (`state[sliceKey]`) and entity lookup (`slice.entities[id]`) with `Object.prototype.hasOwnProperty.call` so `'toString'`, `'constructor'`, and `'__proto__'` no longer return prototype properties. Froze shared empty singletons (`EMPTY_IDS`, `EMPTY_ENTITIES_MAP`).
+- **`applyLensEnhancer` & `diffTopLevel`:** Replaced `for..in` in `otherKeysChanged` with `Object.keys` + `hasOwnProperty` (ignoring inherited properties and detecting non-whitelisted keys added with `undefined`). Used `hasOwnProperty` in `diffTopLevel` and handled non-plain built-ins (`Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, typed arrays). Fixed `@@INIT` guard (`ready = true` after `createStore`) so `totalDispatches` starts at `0` even with `preloadedState`. Made `replaceReducer` atomic when `nextReducer` throws and avoided double-bumping `meta.version`. Populated `metrics.sliceDirtyCounts` via `Object.defineProperty` to stay immune to `'__proto__'` keys.
+- **`shallowEqual`:** Now distinguishes arrays vs plain objects and compares `Date`, `RegExp`, `Map`, and `Set` contents instead of treating distinct instances with zero own keys as equal.
+- **`useSmartSelector`:** Checked `committed.store === store` so switching `<Provider store={...}>` never returns a stale cached value from a previous store with matching slice versions. Reset `tracking = false` in `finally` on throwing selectors, skipped Proxy wrapping for non-plain root state (e.g. `Map`), treated symbol property accesses on root state as `ROOT_KEY`, copied `opts.slice` arrays defensively, and length-prefixed `explicitSliceKey` to prevent `\0` collisions.
+- **`createSmartSelector`:** Eliminated unbounded module-level `symbolIds` retention by feature-detecting ES2023 WeakMap symbol keys and falling back to per-selector Maps cleared by `clearCache()` on legacy ES2020 engines. Fixed `ttl <= 0` / `Infinity` / `NaN` handling so expired/zero TTL entries never evict live entries, and fixed `.invalidate()` on already-expired entries to return `false` and report `'expired'`.
+- **`logLastDirty`:** Guarded against `undefined`/`null` store inputs.
+
 ## [1.3.0] - 2026-12-13
 
 ### Fixes

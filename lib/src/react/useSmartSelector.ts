@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { ReactReduxContext, type ReactReduxContextValue } from 'react-redux';
 import { ROOT_KEY, sliceVersion, type LensMeta, type StoreWithLens } from '../core/types';
-import { shallowEqual as defaultShallow } from '../core/shallow';
+import { isPlainObjectOrArray, shallowEqual as defaultShallow } from '../core/shallow';
 
 export interface UseSmartSelectorOptions<TSelected> {
   equalityFn?: (a: TSelected, b: TSelected) => boolean;
@@ -14,7 +14,7 @@ function evaluateAndTrackSlices<S, TSelected>(
   state: S,
   selector: (s: S) => TSelected
 ): { result: TSelected; slices: string[] } {
-  if (!state || typeof state !== 'object') {
+  if (!isPlainObjectOrArray(state)) {
     return { result: selector(state), slices: [ROOT_KEY] };
   }
   const accessed = new Set<string>();
@@ -23,11 +23,17 @@ function evaluateAndTrackSlices<S, TSelected>(
   const target = state as Record<string | symbol, unknown>;
   const proxy = new Proxy(target, {
     get(t, prop, receiver) {
-      if (tracking && typeof prop === 'string') accessed.add(prop);
+      if (tracking) {
+        if (typeof prop === 'string') accessed.add(prop);
+        else wholeState = true;
+      }
       return Reflect.get(t, prop, receiver);
     },
     has(t, prop) {
-      if (tracking && typeof prop === 'string') accessed.add(prop);
+      if (tracking) {
+        if (typeof prop === 'string') accessed.add(prop);
+        else wholeState = true;
+      }
       return Reflect.has(t, prop);
     },
     ownKeys(t) {
@@ -36,12 +42,19 @@ function evaluateAndTrackSlices<S, TSelected>(
       return Reflect.ownKeys(t);
     },
     getOwnPropertyDescriptor(t, prop) {
-      if (tracking && typeof prop === 'string') accessed.add(prop);
+      if (tracking) {
+        if (typeof prop === 'string') accessed.add(prop);
+        else wholeState = true;
+      }
       return Reflect.getOwnPropertyDescriptor(t, prop);
     }
   });
-  let result = selector(proxy as unknown as S);
-  tracking = false;
+  let result: TSelected;
+  try {
+    result = selector(proxy as unknown as S);
+  } finally {
+    tracking = false;
+  }
   // Never leak the tracking proxy to callers (e.g. `s => s`).
   if ((result as unknown) === proxy) result = state as unknown as TSelected;
   if (wholeState) accessed.add(ROOT_KEY);
@@ -72,10 +85,20 @@ interface Memo<S, TSelected> {
 
 interface Committed<S, TSelected> {
   hasValue: boolean;
+  store?: unknown;
   value?: TSelected;
   memo?: Memo<S, TSelected>;
   selector?: (state: S) => TSelected;
   sliceKey?: string;
+}
+
+function encodeSliceKey(slices: ReadonlyArray<string>): string {
+  if (slices.length === 0) return '';
+  let key = `${slices[0].length}:${slices[0]}`;
+  for (let i = 1; i < slices.length; i++) {
+    key += `|${slices[i].length}:${slices[i]}`;
+  }
+  return key;
 }
 
 export function useSmartSelector<S = any, TSelected = any>(
@@ -94,26 +117,27 @@ export function useSmartSelector<S = any, TSelected = any>(
 
   const explicitSlices = opts.slice === undefined
     ? undefined
-    : Array.isArray(opts.slice) ? opts.slice : [opts.slice];
-  const explicitSliceKey = explicitSlices ? explicitSlices.join('\0') : undefined;
+    : Array.isArray(opts.slice) ? opts.slice.slice() : [opts.slice];
+  const explicitSliceKey = explicitSlices ? encodeSliceKey(explicitSlices) : undefined;
 
   // Last value that React actually committed. Written only in an effect (never during
   // render) and used to keep references stable when the memoized snapshot is rebuilt.
   const committedRef = React.useRef<Committed<S, TSelected>>({ hasValue: false });
 
-  // `getSnapshot` is a pure function of (store state, slice versions, selector, slice hint):
+  // `getSnapshot` is a pure function of (store, state, slice versions, selector, slice hint):
   // its memo lives in the closure, so renders that React discards never mutate shared refs.
   const { getSnapshot, getMemo } = React.useMemo(() => {
     const lensStore = store as unknown as StoreWithLens<S>;
     const fixedSlices = explicitSliceKey === undefined ? undefined : explicitSlices!;
     const committed = committedRef.current;
-    // Reuse the committed memo when selector & slice hint are unchanged (e.g. only a new
+    const sameStore = committed.hasValue && committed.store === store;
+    // Reuse the committed memo when store, selector & slice hint are unchanged (e.g. only a new
     // inline `equalityFn` was passed), so no recomputation happens.
     let memo: Memo<S, TSelected> | undefined =
-      committed.hasValue && committed.selector === selector && committed.sliceKey === explicitSliceKey
+      sameStore && committed.selector === selector && committed.sliceKey === explicitSliceKey
         ? committed.memo
         : undefined;
-    const hasPrev = committed.hasValue;
+    const hasPrev = sameStore;
     const prevValue = committed.value as TSelected;
 
     const settle = (next: TSelected): TSelected => {
@@ -164,12 +188,13 @@ export function useSmartSelector<S = any, TSelected = any>(
     const memo = getMemo();
     committedRef.current = {
       hasValue: true,
+      store,
       value,
       memo: memo && Object.is(memo.sel, value) ? memo : undefined,
       selector,
       sliceKey: explicitSliceKey
     };
-  }, [value, getMemo, selector, explicitSliceKey]);
+  }, [store, value, getMemo, selector, explicitSliceKey]);
 
   return value;
 }

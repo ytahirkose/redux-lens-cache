@@ -20,6 +20,18 @@ export interface LensMeta {
   paths?: ReadonlySet<SliceKey>;
 }
 
+export interface InternalLensMetrics {
+  totalDispatches: number;
+  noopDispatches: number;
+  sliceDirtyCounts: Map<SliceKey, number>;
+}
+
+/**
+ * WeakMap keyed by `LensMeta` so dispatch metrics are garbage-collected automatically
+ * with the store and remain decoupled from `LensMeta`.
+ */
+export const lensMetricsRegistry = new WeakMap<LensMeta, InternalLensMetrics>();
+
 export type StoreWithLens<S = any, A extends import('redux').Action = import('redux').Action> = Store<S, A> & {
   __lens?: LensMeta;
 };

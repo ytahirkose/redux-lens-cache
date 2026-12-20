@@ -1,0 +1,85 @@
+# react-lens-cache
+
+> Fine-grained, slice-aware Redux & Redux Toolkit selector library with proxy property tracking (`createProxySelector`), WeakMap/LRU memoization (`createSmartSelector`), normalized entity caching (`createEntityLens`), dispatch telemetry (`getLensMetrics`), and React 18/19 `useSyncExternalStore` support. Zero runtime dependencies.
+
+Package: `react-lens-cache` v1.4.0
+Repository: https://github.com/ytahirkose/redux-lens-cache
+Demo: https://ytahirkose.github.io/redux-lens-cache/
+License: MIT
+
+## Install
+
+```bash
+npm install react-lens-cache
+```
+
+Peer dependencies: `react >= 18`, `react-redux >= 8`, `redux >= 4` (optional: `@reduxjs/toolkit >= 1.9`).
+Entrypoint includes `"use client";` at byte 0 for Next.js App Router / RSC compatibility.
+
+## Public API
+
+- `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer(opts?)`: Redux store enhancer that updates per-slice versions synchronously during reduction before notifying subscribers. Supports `{ paths?: string[] }` whitelist (other keys share `__other__`).
+- `getLensMetrics(store)`: Returns a defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns zeroed metrics gracefully for stores without the enhancer.
+- `useSmartSelector(selector, opts?)`: React 18/19 `useSyncExternalStore` hook checking slice versions (`slice?: string | string[]`, `shallow?: boolean`, `equalityFn?: (a, b) => boolean`). Auto-tracks top-level slices via Proxy when `slice` is omitted. Falls back safely on plain Redux stores.
+- `createTypedSmartSelectorHook<RootState>()`: Returns a pre-typed `useSmartSelector` hook bound to `RootState`.
+- `createProxySelector(selector, opts?)`: `proxy-memoize`-style deep read-only Proxy selector tracking only accessed nested properties. Reuses cached results even when unrelated sibling keys or high-frequency AI streaming buffers mutate. Options: `{ maxSize?: number (default 10), memoize?: 'lru' | 'weakmap', equalityFn?: (a, b) => boolean }`. Methods: `.clearCache()`, `.getStats()`. Safely handles frozen/Immer state, cycles, arrays, `in`/`Object.keys`, `Map`/`Set`/`Date`/`RegExp`/class instances (atomic).
+- `createSmartSelector(projector, opts?)`: Parameterized memoized selector. Options: `{ memoize?: 'lru' | 'weakmap' (default 'lru'), cacheSize?: number (default 200), key?: (...args) => K, ttl?: number, onEvict?: (key, value, reason) => void }`. Methods: `.has(...args)`, `.invalidate(...args)`, `.getStats()`, `.cacheSize`, `.clearCache()`. In `'weakmap'` mode uses a WeakMap trie for object/function/unique-symbol args with Map + `-0` fallback for primitives; `cacheSize`/`size` report `0` and `clearCache()` does not fire `'cleared'`.
+- `createEntityLens<TState, TEntity, K>(sliceKey, opts?)`: WeakMap + bounded LRU selectors (`maxSize`, default `500`) for RTK `createEntityAdapter` slices (`{ ids, entities }`): `selectById(id)`, `selectIds`, `selectTotal`, `selectMany(ids)`, `selectAll`, `selectEntities`, `selectWhere(predicate, cacheKey?)`. Guards own properties against prototype lookups.
+- `LensProvider` / `useLensConfig`: Optional provider; `dev={{ log: true, label? }}` logs dirty slices after state-changing dispatches.
+- `dispatchTransition(dispatch, work)`: Runs a callback `(dispatch) => void`, single action, or action array inside `React.startTransition`.
+- Utilities: `shallowEqual(a, b)`, `diffTopLevel(prev, next, paths?)`, `LRU<K, V>`, `logLastDirty(store, label?)`.
+
+## Recipes
+
+### RTK Store + Slice-Aware Hook + Metrics
+
+```ts
+import { configureStore } from '@reduxjs/toolkit';
+import { applyRTKLensEnhancer, createTypedSmartSelectorHook, getLensMetrics } from 'react-lens-cache';
+
+export const store = configureStore({
+  reducer: { user: userReducer, chat: chatReducer },
+  enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
+});
+export type RootState = ReturnType<typeof store.getState>;
+export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
+
+const metrics = getLensMetrics(store);
+```
+
+### AI Streaming State (Zero Wasted Re-renders on Token Chunks)
+
+```ts
+import { createProxySelector, useSmartSelector } from 'react-lens-cache';
+
+const selectMessageCount = createProxySelector(
+  (s: RootState) => s.chat.messages.length,
+  { memoize: 'weakmap' }
+);
+
+function MessageCountBadge() {
+  // Even while `s.chat.streamingBuffer` updates every token, this does not recompute or re-render.
+  const count = useSmartSelector(selectMessageCount, { slice: 'chat' });
+  return <span>{count}</span>;
+}
+```
+
+### GC-Friendly Reselect v5-Style Selector
+
+```ts
+import { createSmartSelector } from 'react-lens-cache';
+
+const selectVisible = createSmartSelector(
+  (items: Item[], filter: string) => items.filter((item) => item.category === filter),
+  { memoize: 'weakmap' }
+);
+```
+
+## Notes for Coding Agents
+
+- Do not pass mutable objects expecting mutation tracking; `react-lens-cache` assumes immutable Redux state updates.
+- `createProxySelector` unwraps returned proxies and invalidates returned sub-object references when they change (`compareRef`).
+- `createEntityLens.selectById(id)` and `selectMany(ids)` return cached, referentially stable selectors; `selectWhere` does not cache the returned selector function, so hoist it or wrap in `useMemo`.
+- Full guide: https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md
+- Agent skill: `./skills/react-lens-cache/SKILL.md`
+- Security model: `./SECURITY.md`
