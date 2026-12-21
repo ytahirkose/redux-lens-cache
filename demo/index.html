@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>react-lens-cache v1.4.0 — Interactive Redux Slice, Entity Lens &amp; LRU Playground</title>
+  <title>react-lens-cache v1.5.0 — Interactive Redux Slice, Entity Lens &amp; LRU Playground</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -349,7 +349,7 @@
   <div class="container">
     <header>
       <div>
-        <h1>react-lens-cache v1.4.0</h1>
+        <h1>react-lens-cache v1.5.0</h1>
         <p class="subtitle">Side-by-side Redux selector recomputation benchmark, <code>createEntityLens</code> 5,000-row stress test &amp; interactive <code>createSmartSelector</code> LRU Inspector</p>
       </div>
       <div class="badges">
@@ -497,6 +497,37 @@
         <tbody id="bench-table-body"></tbody>
       </table>
     </section>
+
+    <section class="entity-bench" id="stream-section">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">AI Chat Token Streaming (<code>createProxySelector</code>)</h2>
+          <p class="subtitle">Streams 200 LLM tokens into <code>chat.streamingBuffer</code> (one immutable update per token). A plain selector deriving the message list re-runs on every token; <code>createProxySelector</code> tracks only the nested fields it read (<code>chat.messages</code>) and reuses its cached result.</p>
+        </div>
+        <span class="tag good" id="stream-tag">Ready</span>
+      </div>
+      <div class="btn-row" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px;">
+        <button id="btn-stream" class="primary">Stream 200 tokens</button>
+        <span class="pill">Tokens streamed: <strong id="stream-tokens">0</strong></span>
+      </div>
+      <div class="bench-compare">
+        <div class="bench-box bad">
+          <div class="slice-top"><span class="slice-name">Plain selector (<code>s =&gt; s.chat.messages.map(...)</code>)</span></div>
+          <div class="metrics-row" style="grid-template-columns: repeat(2, 1fr);">
+            <div class="metric-box"><span class="metric-label">Recomputations</span><span class="metric-val warn" id="stream-naive-runs">0</span></div>
+            <div class="metric-box"><span class="metric-label">New result references</span><span class="metric-val warn" id="stream-naive-refs">0</span></div>
+          </div>
+        </div>
+        <div class="bench-box good">
+          <div class="slice-top"><span class="slice-name"><code>createProxySelector</code> (same projector)</span></div>
+          <div class="metrics-row" style="grid-template-columns: repeat(2, 1fr);">
+            <div class="metric-box"><span class="metric-label">Recomputations</span><span class="metric-val ok" id="stream-proxy-runs">0</span></div>
+            <div class="metric-box"><span class="metric-label">New result references</span><span class="metric-val ok" id="stream-proxy-refs">0</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="log-box"><div class="log-line" id="stream-preview">Streaming preview appears here.</div></div>
+    </section>
   </div>
 
   <script type="module">
@@ -507,8 +538,8 @@
         { label: './dist/index.js', path: './dist/index.js' },
         { label: '../lib/dist/index.js', path: '../lib/dist/index.js' },
         {
-          label: 'esm.sh/react-lens-cache@1.4.0',
-          path: 'https://esm.sh/react-lens-cache@1.4.0?external=react,react-dom,react-redux,redux'
+          label: 'esm.sh/react-lens-cache@1.5.0',
+          path: 'https://esm.sh/react-lens-cache@1.5.0?external=react,react-dom,react-redux,redux'
         }
       ];
 
@@ -1252,6 +1283,53 @@
           `[${new Date().toLocaleTimeString()}] Naive: ${naiveMs.toFixed(2)}ms (${naiveWasted.toLocaleString()} wasted runs) vs react-lens-cache: ${lensMs.toFixed(2)}ms (${lensWasted} wasted runs) → ${speedup.toFixed(1)}× faster · selectMany ref stable=${refStable} · checksum=${naiveChecksum === lensChecksum}`;
         benchLog.prepend(line);
       });
+      // ---- AI chat token streaming demo (createProxySelector) ----
+      (() => {
+        const streamBtn = document.getElementById('btn-stream');
+        const createProxySelector = runtime.lib && runtime.lib.createProxySelector;
+        if (runtime.mode !== 'live' || typeof createProxySelector !== 'function') {
+          streamBtn.disabled = true;
+          document.getElementById('stream-tag').textContent = 'Requires live library build';
+          return;
+        }
+        const words = 'Sure! Here is a step-by-step explanation of how slice-aware selectors avoid wasted work while an LLM response streams token by token into your Redux store. '.split(' ');
+        streamBtn.addEventListener('click', async () => {
+          streamBtn.disabled = true;
+          let state = {
+            chat: {
+              messages: [{ id: 'm1', role: 'user', text: 'Explain selector caching' }],
+              streamingBuffer: ''
+            },
+            ui: { theme: 'dark' }
+          };
+          const project = (s) => s.chat.messages.map((m) => `${m.role}: ${m.text}`);
+          let naiveRuns = 0, proxyRuns = 0, naiveRefs = 0, proxyRefs = 0;
+          const naive = (s) => { naiveRuns++; return project(s); };
+          const proxied = createProxySelector((s) => { proxyRuns++; return project(s); }, { memoize: 'weakmap' });
+          let lastNaive, lastProxy;
+          for (let i = 0; i < 200; i++) {
+            const token = words[i % words.length] + ' ';
+            state = { ...state, chat: { ...state.chat, streamingBuffer: state.chat.streamingBuffer + token } };
+            const a = naive(state);
+            const b = proxied(state);
+            if (a !== lastNaive) naiveRefs++;
+            if (b !== lastProxy) proxyRefs++;
+            lastNaive = a; lastProxy = b;
+            if (i % 10 === 9) {
+              document.getElementById('stream-tokens').textContent = String(i + 1);
+              document.getElementById('stream-naive-runs').textContent = String(naiveRuns);
+              document.getElementById('stream-proxy-runs').textContent = String(proxyRuns);
+              document.getElementById('stream-naive-refs').textContent = String(naiveRefs);
+              document.getElementById('stream-proxy-refs').textContent = String(proxyRefs);
+              document.getElementById('stream-preview').textContent = `assistant (streaming): ${state.chat.streamingBuffer.slice(-160)}`;
+              await new Promise((r) => setTimeout(r, 16));
+            }
+          }
+          const stats = proxied.getStats();
+          document.getElementById('stream-tag').textContent = `${stats.hits} cache hits / ${stats.misses} miss`;
+          streamBtn.disabled = false;
+        });
+      })();
     })();
   </script>
 </body>
