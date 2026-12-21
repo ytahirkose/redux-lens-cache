@@ -36,7 +36,7 @@ jobs:
           node-version: 20
 
       - name: Install dependencies & build library
-        run: pnpm install --no-frozen-lockfile && pnpm run build
+        run: pnpm install --frozen-lockfile && pnpm run build
 
       - name: Assemble Pages artifact
         run: |

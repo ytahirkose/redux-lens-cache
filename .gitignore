@@ -142,7 +142,6 @@ temp/
 # Lock files (we don't want to commit these)
 package-lock.json
 yarn.lock
-pnpm-lock.yaml
 
 # Test coverage
 coverage/

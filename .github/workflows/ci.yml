@@ -6,13 +6,16 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
 
     strategy:
       matrix:
-        node-version: [20.x, 22.x]
+        node-version: [20.x, 22.x, 24.x]
 
     steps:
     - uses: actions/checkout@v4
@@ -26,9 +29,10 @@ jobs:
       uses: actions/setup-node@v4
       with:
         node-version: ${{ matrix.node-version }}
+        cache: pnpm
 
     - name: Install dependencies
-      run: pnpm install --no-frozen-lockfile
+      run: pnpm install --frozen-lockfile
 
     - name: Type check
       run: pnpm run typecheck
@@ -41,3 +45,38 @@ jobs:
 
     - name: Build library
       run: pnpm run build
+
+    - name: Verify "use client" directive and tarball contents
+      working-directory: lib
+      run: |
+        head -c 13 dist/index.js | grep -q '"use client";'
+        head -c 13 dist/index.cjs | grep -q '"use client";'
+        npm pack --dry-run
+
+    - name: Build example app
+      run: pnpm --filter rtk-app build
+
+  react-18:
+    # Peer range is react >=18 / react-redux >=8: run the suite against the oldest supported majors.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 10
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+        cache: pnpm
+
+    - name: Install dependencies
+      run: pnpm install --frozen-lockfile
+
+    - name: Install React 18 + react-redux 8
+      run: pnpm --filter react-lens-cache add -D react@18 react-dom@18 @types/react@18 @types/react-dom@18 react-redux@8
+
+    - name: Run tests
+      run: pnpm run test
