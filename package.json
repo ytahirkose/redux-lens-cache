@@ -14,5 +14,10 @@
     "test": "pnpm --filter react-lens-cache test",
     "typecheck": "pnpm --filter react-lens-cache typecheck",
     "example": "pnpm --filter rtk-app dev"
+  },
+  "pnpm": {
+    "overrides": {
+      "esbuild": ">=0.28.1"
+    }
   }
 }
