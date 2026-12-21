@@ -10,7 +10,12 @@ export type {
 export { LensProvider, useLensConfig } from './react/LensProvider';
 export type { LensConfig, LensProviderProps } from './react/LensProvider';
 export { useSmartSelector, createTypedSmartSelectorHook } from './react/useSmartSelector';
-export type { UseSmartSelectorOptions } from './react/useSmartSelector';
+export type {
+  UseSmartSelectorOptions,
+  UseSmartSelector,
+  TypedUseSmartSelector,
+  SliceCheckMode
+} from './react/useSmartSelector';
 export { createSmartSelector } from './react/createSmartSelector';
 export type {
   SmartSelectorOptions,

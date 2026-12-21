@@ -2,12 +2,36 @@ import * as React from 'react';
 import { ReactReduxContext, type ReactReduxContextValue } from 'react-redux';
 import { ROOT_KEY, sliceVersion, type LensMeta, type StoreWithLens } from '../core/types';
 import { isPlainObjectOrArray, shallowEqual as defaultShallow } from '../core/shallow';
+import { isDevEnv } from '../core/env';
 
-export interface UseSmartSelectorOptions<TSelected> {
+/**
+ * Dev-mode slice-hint check frequency:
+ * - `'once'` (default): on the first computation of each hook instance, verify that the
+ *   selector only reads the slices listed in `slice` and `console.warn` otherwise.
+ * - `'always'`: verify on every recomputation.
+ * - `'never'`: disable the check.
+ * The check never runs in production builds (`process.env.NODE_ENV === 'production'`).
+ */
+export type SliceCheckMode = 'once' | 'always' | 'never';
+
+export interface UseSmartSelectorOptions<TSelected, TSliceKey extends string = string> {
+  /** Custom equality used to keep the previous result reference (default `Object.is`). */
   equalityFn?: (a: TSelected, b: TSelected) => boolean;
+  /** Use `shallowEqual` as the equality function (takes precedence over `equalityFn`). */
   shallow?: boolean;
-  /** Top-level slice key(s); if omitted, accessed top-level slices are inferred automatically */
-  slice?: string | string[];
+  /**
+   * Top-level slice key(s) the selector depends on. When omitted (or an empty array), the
+   * accessed top-level slices are inferred automatically on every recomputation.
+   * A wrong hint makes the component miss updates; in development `sliceCheck` warns about it.
+   */
+  slice?: TSliceKey | ReadonlyArray<TSliceKey>;
+  /** Dev-only check that `slice` lists every slice the selector reads (default `'once'`). */
+  sliceCheck?: SliceCheckMode;
+  /**
+   * Custom React context passed to react-redux `<Provider context={...}>`
+   * (default: react-redux's `ReactReduxContext`).
+   */
+  context?: React.Context<ReactReduxContextValue<any, any> | null>;
 }
 
 function evaluateAndTrackSlices<S, TSelected>(
@@ -101,13 +125,25 @@ function encodeSliceKey(slices: ReadonlyArray<string>): string {
   return key;
 }
 
-export function useSmartSelector<S = any, TSelected = any>(
+function missingSlices(accessed: ReadonlyArray<string>, declared: ReadonlyArray<string>): string[] {
+  const out: string[] = [];
+  for (const key of accessed) {
+    if (!declared.includes(key)) out.push(key === ROOT_KEY ? '(whole state)' : key);
+  }
+  return out;
+}
+
+function useSmartSelectorImpl<S = any, TSelected = any>(
   selector: (state: S) => TSelected,
   opts: UseSmartSelectorOptions<TSelected> = {}
 ): TSelected {
-  const rr = React.useContext(ReactReduxContext as React.Context<ReactReduxContextValue<S, any>>);
+  const ctx = (opts.context ?? ReactReduxContext) as React.Context<ReactReduxContextValue<S, any> | null>;
+  const rr = React.useContext(ctx);
   if (!rr) {
-    throw new Error('[react-lens-cache] useSmartSelector must be used under react-redux <Provider>.');
+    throw new Error(
+      '[react-lens-cache] useSmartSelector must be used under a react-redux <Provider store={store}> ' +
+        '(or the custom `context` passed in options).'
+    );
   }
   const { store } = rr;
 
@@ -115,10 +151,17 @@ export function useSmartSelector<S = any, TSelected = any>(
     ? (defaultShallow as any)
     : (opts.equalityFn ?? Object.is);
 
-  const explicitSlices = opts.slice === undefined
-    ? undefined
-    : Array.isArray(opts.slice) ? opts.slice.slice() : [opts.slice];
+  const rawSlices: string[] | undefined =
+    opts.slice === undefined
+      ? undefined
+      : typeof opts.slice === 'string'
+        ? [opts.slice]
+        : Array.from(opts.slice as ReadonlyArray<string>);
+  // An empty array has no versions to compare and would freeze the value forever: auto-track instead.
+  const explicitSlices = rawSlices && rawSlices.length > 0 ? rawSlices : undefined;
   const explicitSliceKey = explicitSlices ? encodeSliceKey(explicitSlices) : undefined;
+  const sliceCheck: SliceCheckMode = opts.sliceCheck ?? 'once';
+  const sliceCheckedRef = React.useRef(false);
 
   // Last value that React actually committed. Written only in an effect (never during
   // render) and used to keep references stable when the memoized snapshot is rebuilt.
@@ -157,7 +200,28 @@ export function useSmartSelector<S = any, TSelected = any>(
         let next: TSelected;
         let slices: string[];
         if (fixedSlices) {
-          next = selector(state);
+          if (
+            sliceCheck !== 'never' &&
+            (sliceCheck === 'always' || !sliceCheckedRef.current) &&
+            isDevEnv()
+          ) {
+            sliceCheckedRef.current = true;
+            const tracked = evaluateAndTrackSlices<S, TSelected>(state, selector);
+            next = tracked.result;
+            const missing = missingSlices(tracked.slices, fixedSlices);
+            if (missing.length > 0) {
+              console.warn(
+                `[react-lens-cache] useSmartSelector: the selector read ${missing
+                  .map((k) => JSON.stringify(k))
+                  .join(', ')} but \`slice\` only lists ${JSON.stringify(fixedSlices)}. ` +
+                  'The component will not update when those slices change. Add them to `slice`, ' +
+                  'or omit `slice` to track accessed slices automatically. ' +
+                  "(Silence with `sliceCheck: 'never'`.)"
+              );
+            }
+          } else {
+            next = selector(state);
+          }
           slices = fixedSlices;
         } else {
           const tracked = evaluateAndTrackSlices<S, TSelected>(state, selector);
@@ -178,7 +242,7 @@ export function useSmartSelector<S = any, TSelected = any>(
 
     return { getSnapshot: snapshot, getMemo: () => memo };
     // `explicitSlices` is intentionally represented by `explicitSliceKey` in the deps.
-  }, [store, selector, explicitSliceKey, equality]);
+  }, [store, selector, explicitSliceKey, equality, sliceCheck]);
 
   const subscribe = React.useCallback((notify: () => void) => store.subscribe(notify), [store]);
 
@@ -200,13 +264,54 @@ export function useSmartSelector<S = any, TSelected = any>(
 }
 
 /**
- * Factory for creating a pre-typed useSmartSelector hook for your RootState.
+ * A `useSmartSelector` hook pre-bound to a root state type. `slice` is type-checked against the
+ * top-level keys of `S`.
  */
-export function createTypedSmartSelectorHook<S>() {
+export type TypedUseSmartSelector<S> = <TSelected>(
+  selector: (state: S) => TSelected,
+  opts?: UseSmartSelectorOptions<TSelected, Extract<keyof S, string>>
+) => TSelected;
+
+/**
+ * Factory for creating a pre-typed useSmartSelector hook for your RootState.
+ *
+ * @example
+ * export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
+ */
+export function createTypedSmartSelectorHook<S>(): TypedUseSmartSelector<S> {
   return function useTypedSmartSelector<TSelected>(
     selector: (state: S) => TSelected,
-    opts?: UseSmartSelectorOptions<TSelected>
+    opts?: UseSmartSelectorOptions<TSelected, Extract<keyof S, string>>
   ): TSelected {
-    return useSmartSelector<S, TSelected>(selector, opts);
+    return useSmartSelectorImpl<S, TSelected>(selector, opts as UseSmartSelectorOptions<TSelected>);
   };
 }
+
+export interface UseSmartSelector {
+  <S = any, TSelected = any>(
+    selector: (state: S) => TSelected,
+    opts?: UseSmartSelectorOptions<TSelected>
+  ): TSelected;
+  /**
+   * Returns this hook pre-typed for `RootState` (react-redux `useSelector.withTypes` parity).
+   *
+   * @example
+   * export const useAppSmartSelector = useSmartSelector.withTypes<RootState>();
+   */
+  withTypes: <S>() => TypedUseSmartSelector<S>;
+}
+
+/**
+ * Slice-aware replacement for react-redux `useSelector`.
+ *
+ * With `applyLensEnhancer()` installed, the selector only re-runs when one of the top-level
+ * slices it depends on changed (given by `slice`, or tracked automatically via a Proxy).
+ * Without the enhancer it behaves like `useSelector` (re-runs when the root state reference
+ * changes). Uses `useSyncExternalStore`, so it is safe for React 18/19 concurrent rendering and SSR.
+ *
+ * @example
+ * const name = useSmartSelector((s: RootState) => s.user.name, { slice: 'user' });
+ */
+export const useSmartSelector: UseSmartSelector = Object.assign(useSmartSelectorImpl, {
+  withTypes: <S,>() => createTypedSmartSelectorHook<S>()
+});
