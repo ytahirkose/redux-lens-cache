@@ -4,9 +4,9 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `1.4.x` | Yes       |
-| `1.3.x` | Security fixes only |
-| `< 1.3` | No        |
+| `1.5.x` | Yes       |
+| `1.4.x` | Security fixes only |
+| `< 1.4` | No        |
 
 ## Reporting a Vulnerability
 
@@ -20,6 +20,7 @@ Please include a minimal reproduction, affected version, and impact summary. Do 
 ## Security Model & Guarantees
 
 - **Zero runtime dependencies:** Reduces supply-chain attack surface to zero third-party runtime packages.
+- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known dev-dependency vulnerabilities as of 1.5.0.
 - **No network, filesystem, eval, or dynamic code execution:** Pure in-memory selector caching and React/Redux state tracking.
 - **Prototype pollution defenses:**
   - `createEntityLens` uses `Object.prototype.hasOwnProperty.call` on both slice lookup and entity ID lookup, preventing phantom hits for `toString`, `constructor`, or `__proto__`.

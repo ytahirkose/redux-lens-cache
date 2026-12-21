@@ -15,6 +15,7 @@ Repository instructions for AI coding agents working on `redux-lens-cache` (`rea
 - `demo/index.html` — Standalone interactive demo deployed to GitHub Pages.
 - `docs/GUIDE.md` — Extended API and recipe documentation.
 - `examples/rtk-app/` — Example Vite + RTK app.
+- `scripts/sync-docs.mjs` — Mirrors root docs into `lib/` and builds `llms-full.txt` (`pnpm docs:sync`).
 
 ## Commands
 
@@ -25,6 +26,7 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm build
+pnpm docs:sync   # after editing root docs
 ```
 
 (If corepack blocks bare `pnpm`, run with `npm_config_manage_package_manager_versions=false`.)
@@ -33,9 +35,11 @@ pnpm build
 
 1. **Zero runtime dependencies.** Keep `lib/package.json` free of `dependencies`.
 2. **100% backwards compatibility.** Never remove or break existing public exports or option defaults.
-3. **Byte-0 `"use client";` directive.** `lib/tsup.config.ts` sets `banner: { js: '"use client";' }` so both `lib/dist/index.js` and `lib/dist/index.cjs` start with `"use client";` at byte 0.
+3. **Byte-0 `"use client";` directive.** `lib/tsup.config.ts` prepends `"use client";` in `onSuccess` (Rollup tree-shaking strips esbuild `banner` directives), so both `lib/dist/index.js` and `lib/dist/index.cjs` start with it at byte 0. CI verifies this.
 4. **No Node-only declaration leaks.** Published `.d.ts`/`.d.cts` must never reference `Buffer`, `BufferEncoding`, or `NodeJS.*`.
-5. **Browser & SSR safe.** Guard any `process.env` reads with `typeof process !== 'undefined'`. Never require `window`/`document` at module evaluation time.
+5. **Browser & SSR safe.** Gate dev-only code with `isDevEnv()` from `lib/src/core/env.ts`. It reads `process.env.NODE_ENV` literally so bundlers can replace it, inside a `try/catch`. Never require `window`/`document` at module evaluation time.
 6. **Prototype safety.** Always use `Object.prototype.hasOwnProperty.call(...)` when checking dynamic keys on plain objects and `Object.defineProperty` when populating snapshots keyed by arbitrary slice names.
-7. **Sync root & `lib/` metadata.** Keep `README.md`, `CHANGELOG.md`, `llms.txt`, `AGENTS.md`, `SECURITY.md`, and `skills/react-lens-cache/SKILL.md` synchronized between repo root and `lib/`. Keep `version` aligned in both `package.json` and `lib/package.json`.
-8. **Proxy invariants.** Any `Proxy` wrapping frozen/sealed/non-configurable state (such as RTK/Immer dev state) must use a mutable shadow copy or return raw leaf values to avoid `TypeError`. Reset `tracking = false` in `finally`.
+7. **Sync root & `lib/` metadata.** Edit `README.md`, `CHANGELOG.md`, `llms.txt`, `AGENTS.md`, `SECURITY.md`, `skills/react-lens-cache/SKILL.md` and `docs/GUIDE.md` at the repo root, then run `pnpm docs:sync`. It mirrors them into `lib/` and regenerates `llms-full.txt` (llms.txt + GUIDE). Keep `version` aligned in both `package.json` and `lib/package.json`.
+8. **Regression tests.** Every bug fix gets a test in `lib/src/__tests__/` (current release file: `v1.5.test.tsx`). The GUIDE streaming recipe is mirrored by a test, so keep both in sync.
+9. **Lockfile.** `pnpm-lock.yaml` is committed and CI uses `--frozen-lockfile`. After changing dependencies, run `pnpm install` and commit the lockfile.
+10. **Proxy invariants.** Any `Proxy` wrapping frozen/sealed/non-configurable state (such as RTK/Immer dev state) must use a mutable shadow copy or return raw leaf values to avoid `TypeError`. Reset `tracking = false` in `finally`.

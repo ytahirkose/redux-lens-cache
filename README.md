@@ -25,8 +25,13 @@ Standard `useSelector` re-runs selectors on **every** dispatch, even for unrelat
 | Bounded LRU + TTL + `onEvict` reasons | LRU size only | `size` | Yes (`createSmartSelector`) |
 | Normalized RTK entity lens (`WeakMap` + LRU) | — | — | Yes (`createEntityLens`) |
 | Dispatch / dirty-slice telemetry | — | — | Yes (`getLensMetrics`) |
+| Dev-mode misuse warnings | `inputStabilityCheck`, `identityFunctionCheck` | — | `sliceCheck` (wrong `slice` hints), read-only state errors |
 | `"use client";` RSC bundle directive | N/A | — | Yes (byte 0, ESM & CJS) |
 | Runtime dependencies | 0 | 1 (`proxy-compare`) | **0** |
+
+## AI Chat Streaming in One Paragraph
+
+When an LLM response streams into Redux one token at a time, every `useSelector` in the app re-runs per token. With `applyRTKLensEnhancer()` + `useSmartSelector`, components reading other slices do no work, and `createProxySelector((s) => s.chat.messages)` keeps the message list from re-running while only `chat.streamingBuffer` changes. Only the streaming bubble re-renders. See the [streaming recipe](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md#ai-chat--llm-token-streaming) and the live demo panel.
 
 ## Install
 
@@ -54,6 +59,7 @@ export const store = configureStore({
 
 export type RootState = ReturnType<typeof store.getState>;
 export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
+// or: useSmartSelector.withTypes<RootState>()
 
 // Only recomputes when `user` slice changes (or omit `slice` for automatic tracking)
 function UserBadge() {
@@ -93,8 +99,8 @@ const metrics = getLensMetrics(store);
 | `getLensMetrics(store)` | Defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (safe on stores without enhancer) |
 | `createProxySelector(selector, opts?)` | Read-only Proxy selector tracking nested accessed properties (`maxSize`, `memoize: 'lru' \| 'weakmap'`, `equalityFn`, `.clearCache()`, `.getStats()`) |
 | `createEntityLens(sliceKey, opts?)` | Normalized entity adapter selectors (`selectById`, `selectIds`, `selectTotal`, `selectMany`, `selectAll`, `selectEntities`, `selectWhere`) |
-| `useSmartSelector(selector, opts?)` | Slice-versioned React hook (`slice`, `shallow`, `equalityFn`) with dynamic conditional slice tracking |
-| `createTypedSmartSelectorHook<RootState>()` | Factory for pre-typed `useSmartSelector` hook |
+| `useSmartSelector(selector, opts?)` | Slice-versioned React hook (`slice`, `shallow`, `equalityFn`, `context`) with dynamic conditional slice tracking and a dev-only `sliceCheck` that warns about wrong `slice` hints |
+| `useSmartSelector.withTypes<RootState>()` / `createTypedSmartSelectorHook<RootState>()` | Pre-typed hook; `slice` is type-checked against `RootState` keys |
 | `createSmartSelector(projector, opts?)` | Memoized selector (`memoize: 'lru' \| 'weakmap'`, `cacheSize`, `ttl`, `onEvict(key, value, reason)`) with `.has()`, `.invalidate()`, `.getStats()`, `.cacheSize`, `.clearCache()` |
 | `LensProvider` / `useLensConfig` | Optional provider; `dev={{ log: true }}` logs dirty slices (`logLastDirty`) after every state-changing dispatch |
 | `dispatchTransition(dispatch, work)` | Runs `work` (callback receiving `dispatch`, an action, or an action array) inside React `startTransition` |
@@ -102,7 +108,7 @@ const metrics = getLensMetrics(store);
 
 ## AI Agent & Trust Files
 
-- **[`llms.txt`](./llms.txt)** — exported at `react-lens-cache/llms.txt`
+- **[`llms.txt`](./llms.txt)** — exported at `react-lens-cache/llms.txt`; **[`llms-full.txt`](./llms-full.txt)** (llms.txt + full guide) at `react-lens-cache/llms-full.txt`
 - **[`AGENTS.md`](./AGENTS.md)** — repository conventions, commands, and invariants
 - **[`SECURITY.md`](./SECURITY.md)** — supported versions, vulnerability reporting, and security model
 - **[`skills/react-lens-cache/SKILL.md`](./skills/react-lens-cache/SKILL.md)** — agent skill guide & recipes

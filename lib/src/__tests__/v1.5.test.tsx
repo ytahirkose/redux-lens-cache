@@ -184,3 +184,56 @@ describe('v1.5 features', () => {
     expect(html).toContain('Ada/0');
   });
 });
+
+describe('GUIDE recipe: AI chat token streaming', () => {
+  it('only the streaming bubble re-renders per token', () => {
+    interface Message { id: string; role: 'user' | 'assistant'; text: string }
+    const chat = createSlice({
+      name: 'chat',
+      initialState: { messages: [] as Message[], streamingBuffer: '', streaming: false },
+      reducers: {
+        tokenReceived: (s, a: { payload: string }) => { s.streamingBuffer += a.payload; },
+        streamFinished: (s, a: { payload: string }) => {
+          s.messages.push({ id: a.payload, role: 'assistant', text: s.streamingBuffer });
+          s.streamingBuffer = '';
+          s.streaming = false;
+        }
+      }
+    });
+    const store = configureStore({
+      reducer: { chat: chat.reducer, user: user.reducer },
+      enhancers: (g) => g().concat(applyRTKLensEnhancer())
+    });
+    type S = ReturnType<typeof store.getState>;
+    const selectMessages = createProxySelector((s: S) => s.chat.messages, { memoize: 'weakmap' });
+    let listRenders = 0;
+    let bubbleRenders = 0;
+    let userRenders = 0;
+    function MessageList() {
+      listRenders++;
+      const messages = useSmartSelector(selectMessages, { slice: 'chat' });
+      return <ul data-testid="list">{messages.map((m) => <li key={m.id}>{m.text}</li>)}</ul>;
+    }
+    function StreamingBubble() {
+      bubbleRenders++;
+      const text = useSmartSelector((s: S) => s.chat.streamingBuffer, { slice: 'chat' });
+      return <p data-testid="bubble">{text}</p>;
+    }
+    function UserName() {
+      userRenders++;
+      return <span>{useSmartSelector((s: S) => s.user.name)}</span>;
+    }
+    render(<Provider store={store}><MessageList /><StreamingBubble /><UserName /></Provider>);
+    for (const t of ['Hel', 'lo', ' wor', 'ld']) {
+      act(() => { store.dispatch(chat.actions.tokenReceived(t)); });
+    }
+    expect(screen.getByTestId('bubble')).toHaveTextContent('Hello world');
+    expect(listRenders).toBe(1);
+    expect(userRenders).toBe(1);
+    expect(bubbleRenders).toBe(5);
+    act(() => { store.dispatch(chat.actions.streamFinished('m1')); });
+    expect(screen.getByTestId('list')).toHaveTextContent('Hello world');
+    expect(listRenders).toBe(2);
+    expect(userRenders).toBe(1);
+  });
+});

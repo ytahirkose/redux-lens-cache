@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-21
+
+### Fixes
+- **`useSmartSelector({ slice: [] })`** froze the selected value forever (an empty version list always "matched"). An empty array now means automatic slice tracking, like omitting `slice`.
+- **`createEntityLens`:** `selectAll`, `selectMany(ids)` and `selectWhere(...)` returned a new `[]` on every call when the entity slice was missing, which triggers react-redux `useSelector` stability-check warnings and needless re-renders. They now return a shared, frozen empty array.
+- **`createProxySelector`:** mutating state inside a selector (`s.items.sort()`, `delete s.a`, `Object.defineProperty`) now throws a `TypeError` explaining that state is read-only inside selectors. Previously it was silently ignored in sloppy-mode code and produced an opaque proxy-trap error in strict mode.
+- **Dev-mode detection:** `LensProvider`'s missing-Provider warning was gated on `typeof process !== 'undefined'`, so it never fired in Vite and other browser dev builds. Dev checks now read `process.env.NODE_ENV` literally (bundlers can replace it) inside a `try/catch`, and are skipped when neither `process` nor a bundler replacement exists.
+- **`useSmartSelector` typing:** `slice` accepts readonly arrays (`as const` tuples).
+
+### Features
+- **Dev-only slice-hint check (`sliceCheck: 'once' | 'always' | 'never'`, default `'once'`):** when `slice` is given, `useSmartSelector` verifies on its first computation (non-production builds only) that the selector reads no other top-level slices, and `console.warn`s with the missing keys. A wrong hint previously made components silently miss updates.
+- **`useSmartSelector.withTypes<RootState>()`** (react-redux `useSelector.withTypes` parity). Typed hooks from `withTypes` and `createTypedSmartSelectorHook` now type-check `slice` against the top-level keys of `RootState`.
+- **`context` option** on `useSmartSelector` for apps using `<Provider context={MyContext}>`.
+- New exported types: `UseSmartSelector`, `TypedUseSmartSelector`, `SliceCheckMode`.
+- The error thrown outside a `<Provider>` is clearer.
+
+### Tooling, CI & Security
+- Cleared all `pnpm audit` advisories in dev dependencies: `vitest` 3 → 4.1.12 (fixes `tinypool` critical and `@vitest/mocker` moderate), and `esbuild` overridden to `>=0.28.1`. The published package still has zero runtime dependencies.
+- `pnpm-lock.yaml` is now committed, and CI and the Pages deploy install with `--frozen-lockfile`, so builds are reproducible.
+- CI now runs on Node 20, 22 and 24 and:
+  - checks the `"use client"` banner in the dist and the tarball contents;
+  - builds the example app;
+  - has a React 18 + react-redux 8 compatibility job.
+- Added an SSR (`renderToString`) regression test.
+
+### Docs & Demo
+- The demo has a new **AI chat token-streaming** panel: 200 streamed tokens cause 200 recomputations with a plain selector and 1 with `createProxySelector`.
+- README, GUIDE, `llms.txt`, the new `llms-full.txt` (exported as `react-lens-cache/llms-full.txt`), `AGENTS.md` and the agent skill now cover the new options and include a streaming-chat recipe.
+
 ## [1.4.0] - 2026-12-20
 
 ### Features

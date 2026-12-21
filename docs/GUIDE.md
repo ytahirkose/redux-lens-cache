@@ -119,6 +119,7 @@ import { LensProvider, createTypedSmartSelectorHook } from 'react-lens-cache';
 import type { RootState } from './store';
 
 export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
+// or: useSmartSelector.withTypes<RootState>()
 
 export function App() {
   return (
@@ -148,6 +149,9 @@ const summary = useAppSmartSelector(
 // Or omit `slice` for automatic multi-slice Proxy tracking in dev & production
 const autoSummary = useAppSmartSelector((s) => `${s.user.name} (${s.cart.count})`);
 ```
+
+If `slice` is given but the selector also reads another top-level slice, the component would miss updates
+to that slice. In development, `useSmartSelector` warns about this once per component (`sliceCheck`).
 
 ---
 
@@ -291,6 +295,59 @@ console.log(selectFilteredProducts.getStats()); // { hits: 0, misses: 1, size: 1
 selectFilteredProducts.clearCache();
 ```
 
+### AI Chat / LLM Token Streaming
+
+Streaming a model response usually means one dispatch per token (or chunk). With plain `useSelector`,
+every mounted selector re-runs on each token. With `react-lens-cache`:
+
+- components that read other slices (sidebar, settings, user) skip the work entirely because of slice versions;
+- components that read the *same* slice but not the streaming field (message list, thread title) can use
+  `createProxySelector`, which only re-runs when the nested fields it actually read change.
+
+```tsx
+import { createSlice, configureStore, type PayloadAction } from '@reduxjs/toolkit';
+import { applyRTKLensEnhancer, createProxySelector, useSmartSelector } from 'react-lens-cache';
+
+interface Message { id: string; role: 'user' | 'assistant'; text: string }
+const chat = createSlice({
+  name: 'chat',
+  initialState: { messages: [] as Message[], streamingBuffer: '', streaming: false },
+  reducers: {
+    tokenReceived: (s, a: PayloadAction<string>) => { s.streamingBuffer += a.payload; },
+    streamFinished: (s, a: PayloadAction<string>) => {
+      s.messages.push({ id: a.payload, role: 'assistant', text: s.streamingBuffer });
+      s.streamingBuffer = '';
+      s.streaming = false;
+    }
+  }
+});
+
+export const store = configureStore({
+  reducer: { chat: chat.reducer /* , user, settings, ... */ },
+  enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
+});
+type RootState = ReturnType<typeof store.getState>;
+
+// Re-runs only when `chat.messages` changes, not on every token in `chat.streamingBuffer`.
+const selectMessages = createProxySelector((s: RootState) => s.chat.messages, { memoize: 'weakmap' });
+
+function MessageList() {
+  const messages = useSmartSelector(selectMessages, { slice: 'chat' });
+  return <ul>{messages.map((m) => <li key={m.id}>{m.text}</li>)}</ul>;
+}
+
+function StreamingBubble() {
+  // The only component that re-renders per token.
+  const text = useSmartSelector((s: RootState) => s.chat.streamingBuffer, { slice: 'chat' });
+  return <p aria-live="polite">{text}</p>;
+}
+
+// Feeding tokens from any async iterator (fetch + SSE, AI SDK, etc.):
+// for await (const token of stream) store.dispatch(chat.actions.tokenReceived(token));
+```
+
+Use `getLensMetrics(store)` to check the effect: `sliceDirtyCounts.chat` grows per token, while other slices stay flat.
+
 ### Concurrent Transitions (`dispatchTransition`)
 
 Wrap non-urgent state updates in React 18/19 `startTransition`. The second argument can be a
@@ -313,9 +370,11 @@ dispatchTransition(dispatch, [setSearchFilter(nextQuery), setPage(1)]);
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `slice` | `string \| string[]` | auto-tracked | Top-level slice key(s) to subscribe to |
+| `slice` | `string \| readonly string[]` | auto-tracked | Top-level slice key(s) to subscribe to (an empty array also means auto-tracking). Typed hooks check the keys against `RootState` |
 | `shallow` | `boolean` | `false` | Compare selected object/array with `shallowEqual` |
 | `equalityFn` | `(a: T, b: T) => boolean` | `Object.is` | Custom equality function |
+| `sliceCheck` | `'once' \| 'always' \| 'never'` | `'once'` | Dev-only (skipped when `NODE_ENV === 'production'`): warns when the selector reads top-level slices that `slice` does not list. Such a component would silently miss updates |
+| `context` | `React.Context` | `ReactReduxContext` | Custom context passed to `<Provider context={...}>` |
 
 Note: If `applyLensEnhancer` is not attached to the store, `useSmartSelector` automatically falls back to standard `Object.is` state-reference caching.
 
@@ -324,9 +383,15 @@ function on every render, so it is re-evaluated on each render of its component 
 dispatches). Hoist selectors, wrap them in `useCallback`, or use the stable factories from
 `createEntityLens` when the component re-renders often.
 
-### `createTypedSmartSelectorHook<RootState>()`
+### `useSmartSelector.withTypes<RootState>()` / `createTypedSmartSelectorHook<RootState>()`
 
-Returns a typed `useSmartSelector` hook bound to `RootState`.
+Both return a `useSmartSelector` hook bound to `RootState` (`withTypes` matches react-redux's
+`useSelector.withTypes`). With a typed hook, `slice` only accepts top-level keys of `RootState`.
+
+```ts
+export const useAppSmartSelector = useSmartSelector.withTypes<RootState>();
+useAppSmartSelector((s) => s.user.name, { slice: 'user' }); // 'usr' would be a type error
+```
 
 ### `createSmartSelector(projector, options?)`
 
@@ -383,6 +448,11 @@ Creates a deep read-only Proxy-tracked selector (`proxy-memoize` parity) that re
 | `equalityFn` | `(a: R, b: R) => boolean` | Preserves previous result reference on equal recompute (default `Object.is`) |
 | `.getStats()` | `() => { hits, misses, size }` | Cache telemetry (`size` is `0` in `'weakmap'` mode) |
 | `.clearCache()` | `() => void` | Clears cached entries and resets hit/miss counters |
+
+State is read-only inside the selector: mutating it (`s.items.sort()`, `delete s.x`) throws a descriptive
+`TypeError`, so copy first (`[...s.items].sort()`). Values that leave the selector are unwrapped to the
+original objects. Proxies nested inside `Map`/`Set`/class instances you construct are not unwrapped, so
+return plain objects and arrays, or IDs.
 
 ### `getLensMetrics(store)`
 

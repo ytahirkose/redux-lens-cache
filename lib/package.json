@@ -1,6 +1,6 @@
 {
   "name": "react-lens-cache",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Fine-grained, slice-aware Redux selector with proxy property tracking, WeakMap/LRU caching, entity lenses, metrics, and React 18/19 useSyncExternalStore support.",
   "keywords": [
     "react",
@@ -24,7 +24,10 @@
     "lru",
     "streaming",
     "ai",
-    "metrics"
+    "metrics",
+    "llm",
+    "chat",
+    "with-types"
   ],
   "license": "MIT",
   "author": {
@@ -57,6 +60,7 @@
       }
     },
     "./llms.txt": "./llms.txt",
+    "./llms-full.txt": "./llms-full.txt",
     "./package.json": "./package.json"
   },
   "peerDependencies": {
@@ -102,6 +106,7 @@
   "files": [
     "dist",
     "llms.txt",
+    "llms-full.txt",
     "AGENTS.md",
     "SECURITY.md",
     "skills/react-lens-cache/SKILL.md",

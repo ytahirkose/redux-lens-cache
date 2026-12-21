@@ -1,10 +1,11 @@
-import { createTypedSmartSelectorHook } from 'react-lens-cache'
+import { useSmartSelector } from 'react-lens-cache'
 import { useDispatch } from 'react-redux'
 import { updateName, updateEmail, addProduct, toggleModal } from './store/slices/appSlice'
 import { LensProvider } from 'react-lens-cache'
 import type { RootState } from './store'
 
-const useAppSmartSelector = createTypedSmartSelectorHook<RootState>()
+// Typed hook: `slice` is checked against RootState keys (a typo is a compile error)
+const useAppSmartSelector = useSmartSelector.withTypes<RootState>()
 
 function UserProfile() {
   const name = useAppSmartSelector(state => state.user.name, { slice: 'user' })

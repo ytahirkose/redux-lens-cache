@@ -18,6 +18,8 @@ Use this skill when integrating, optimizing, debugging, or migrating Redux / Red
 | RTK `createEntityAdapter` normalized `{ ids, entities }` slices | `createEntityLens<RootState, Entity, 'slice'>('slice', { maxSize })` |
 | Debugging wasted dispatches or slice dirty counts | `getLensMetrics(store)` or `<LensProvider dev={{ log: true }}>` |
 | Non-urgent UI updates | `dispatchTransition(dispatch, work)` |
+| Typed app hook | `useSmartSelector.withTypes<RootState>()` (slice keys type-checked) |
+| App uses `<Provider context={Ctx}>` | `useSmartSelector(sel, { context: Ctx })` |
 
 ## Quick Recipes
 
@@ -69,6 +71,9 @@ const metrics = getLensMetrics(store);
 ```
 
 ## Pitfalls to Avoid
+
+- When passing `slice`, list **every** top-level slice the selector reads, or the component misses updates. In development a `[react-lens-cache] useSmartSelector: the selector read ...` warning points this out (`sliceCheck`). If unsure, omit `slice`.
+- Never mutate state inside `createProxySelector` (`s.items.sort()` throws); copy first.
 
 - Do not call `entityLens.selectWhere(...)` inline during render without hoisting or `useMemo` (unlike `selectById(id)` and `selectMany(ids)`, `selectWhere` does not cache the selector function itself).
 - Do not rely on `cacheSize` / `getStats().size` in `'weakmap'` mode — WeakMap entries are non-enumerable, so `size` reports `0`.
