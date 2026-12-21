@@ -101,6 +101,13 @@ function createShadowTarget(orig: object): object {
   return copy;
 }
 
+function readOnlyError(op: string, prop: PropertyKey): TypeError {
+  return new TypeError(
+    `[react-lens-cache] createProxySelector: cannot ${op} property ${String(prop)} - state is ` +
+      'read-only inside selectors. Copy before mutating (e.g. `[...s.items].sort()`, `{ ...s.user }`).'
+  );
+}
+
 function isNodeUnchanged(
   node: TrackNode,
   next: unknown,
@@ -380,14 +387,14 @@ export function createProxySelector<S, R>(
           }
           return proto;
         },
-        set() {
-          return false;
+        set(_t, prop) {
+          throw readOnlyError('set', prop);
         },
-        deleteProperty() {
-          return false;
+        deleteProperty(_t, prop) {
+          throw readOnlyError('delete', prop);
         },
-        defineProperty() {
-          return false;
+        defineProperty(_t, prop) {
+          throw readOnlyError('define', prop);
         }
       });
 

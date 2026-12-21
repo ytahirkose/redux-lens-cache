@@ -61,6 +61,8 @@ interface SliceCache<TEntity> {
 
 const hasOwn = Object.prototype.hasOwnProperty;
 const EMPTY_IDS: Array<EntityId> = Object.freeze([]) as unknown as Array<EntityId>;
+/** Shared, frozen empty result so selectors stay referentially stable when the slice is missing. */
+const EMPTY_LIST: never[] = Object.freeze([]) as unknown as never[];
 const EMPTY_ENTITIES_MAP: Record<EntityId, never> = Object.freeze({}) as Record<EntityId, never>;
 
 function serializeEntityId(id: EntityId): string {
@@ -219,7 +221,7 @@ export function createEntityLens<
     return (state: TState): TEntity[] => {
       const resolved = getSliceAndCache(state);
       if (!resolved) {
-        return [];
+        return EMPTY_LIST;
       }
       if (hasLast && Object.is(resolved.slice, lastSlice)) {
         return lastResult as TEntity[];
@@ -249,7 +251,7 @@ export function createEntityLens<
   function selectAll(state: TState): TEntity[] {
     const resolved = getSliceAndCache(state);
     if (!resolved) {
-      return [];
+      return EMPTY_LIST;
     }
     if (resolved.cache.all !== undefined) {
       return resolved.cache.all;
@@ -305,7 +307,7 @@ export function createEntityLens<
     return (state: TState): TEntity[] => {
       const resolved = getSliceAndCache(state);
       if (!resolved) {
-        return [];
+        return EMPTY_LIST;
       }
       if (hasLast && Object.is(resolved.slice, lastSlice)) {
         return lastResult as TEntity[];

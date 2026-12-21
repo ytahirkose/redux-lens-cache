@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo } from 'react';
 import { ReactReduxContext, ReactReduxContextValue } from 'react-redux';
 import type { StoreWithLens } from '../core/types';
 import { logLastDirty } from '../devtools/log';
+import { isDevEnv } from '../core/env';
 
 export interface LensConfig {
   dev?: {
@@ -22,7 +23,7 @@ const LensCtx = createContext<LensConfig | null>(null);
 
 export function LensProvider({ children, dev }: LensProviderProps) {
   const rr = useContext(ReactReduxContext as React.Context<ReactReduxContextValue<any, any> | null>);
-  if (!rr && typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') {
+  if (!rr && isDevEnv()) {
     console.warn('[react-lens-cache] ReactReduxContext not found. Wrap with <Provider store={...}>.');
   }
   const store = rr?.store as StoreWithLens | undefined;
