@@ -21,8 +21,15 @@ export interface LensEnhancerOptions {
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
-function bump(meta: LensMeta, key: string): void {
-  meta.sliceVersions.set(key, (meta.sliceVersions.get(key) ?? 0) + 1);
+/**
+ * Increments `key`'s version. `floor` is used as the starting value for a key that has no entry:
+ * `0` (so the first version is `1`) until a removed key has been pruned, then the global version.
+ * A slice version never exceeds `meta.version` (each bump goes with a global bump), so a key that
+ * was pruned and comes back can never repeat a version a cached selector has already seen.
+ */
+function bump(meta: LensMeta, key: string, floor = 0): void {
+  const current = meta.sliceVersions.get(key);
+  meta.sliceVersions.set(key, current === undefined ? Math.max(floor, 0) + 1 : current + 1);
 }
 
 function otherKeysChanged(prev: unknown, next: unknown, paths: ReadonlySet<string>): boolean {
@@ -81,6 +88,8 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
       lensMetricsRegistry.set(meta, metrics);
 
       let ready = false;
+      // Set once a removed top-level key has been pruned (see `bump`).
+      let pruned = false;
 
       const wrapReducer = <P>(targetReducer: Reducer<S, A, P>): Reducer<S, A, P> => {
         return (state: S | P | undefined, action: A): S => {
@@ -95,8 +104,18 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
               dirty.push(OTHER_SLICES_KEY);
             }
             meta.lastDirty = new Set(dirty);
+            const floor = pruned ? meta.version - 1 : 0;
             for (const k of dirty) {
-              bump(meta, k);
+              if (k !== ROOT_KEY && k !== OTHER_SLICES_KEY && isObjectLike(nextState) && !hasOwn.call(nextState, k)) {
+                // The key left the state: forget it so stores with dynamic top-level keys do not
+                // grow forever. Readers of a missing key see version 0, which differs from every
+                // version recorded while it existed.
+                meta.sliceVersions.delete(k);
+                metrics.sliceDirtyCounts.delete(k);
+                pruned = true;
+                continue;
+              }
+              bump(meta, k, floor);
               metrics.sliceDirtyCounts.set(k, (metrics.sliceDirtyCounts.get(k) ?? 0) + 1);
             }
             if (!meta.lastDirty.has(ROOT_KEY)) bump(meta, ROOT_KEY);

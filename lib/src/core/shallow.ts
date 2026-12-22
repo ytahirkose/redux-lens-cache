@@ -2,11 +2,20 @@ export function isObjectLike(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null;
 }
 
+/**
+ * `true` for arrays and objects whose prototype is `Object.prototype` or `null`.
+ * Never throws: a revoked `Proxy` (whose `Array.isArray` / `getPrototypeOf` throw) is reported as
+ * `false`, so selectors treat it as an opaque value like a plain selector would.
+ */
 export function isPlainObjectOrArray(x: unknown): x is Record<PropertyKey, unknown> {
   if (typeof x !== 'object' || x === null) return false;
-  if (Array.isArray(x)) return true;
-  const proto = Object.getPrototypeOf(x);
-  return proto === Object.prototype || proto === null;
+  try {
+    if (Array.isArray(x)) return true;
+    const proto = Object.getPrototypeOf(x);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 const hasOwn = Object.prototype.hasOwnProperty;
