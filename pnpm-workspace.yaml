@@ -1,3 +1,7 @@
 packages:
   - 'lib'
   - 'examples/*'
+
+# Supply-chain hardening: `pnpm add` / `pnpm update` only resolve versions published at least
+# 7 days ago (minutes). Frozen-lockfile installs (CI) are not affected.
+minimumReleaseAge: 10080
