@@ -580,6 +580,14 @@ Dev warnings and errors from `react-lens-cache` link here.
   `Subscription`). With hooks this makes no difference; legacy `connect()` parents are not notified
   before hook children.
 - Selector results can only be as fresh as the slice versions: state mutated in place is not detected.
+- `createEntityLens` results are keyed on the `ids` / `entities` references. A reducer that mutates
+  `entities` or `ids` in place and returns a new slice object (an anti-pattern that Immer/RTK reducers
+  never produce) is not picked up. `sliceCheck` and `stabilityCheck` cannot detect this either.
+- Auto-tracking (`useSmartSelector` without `slice`) passes a tracking proxy as the state. It is replaced
+  with the real state when the selector returns it, or holds it directly in an extensible plain
+  array/object with at most 64 items/keys. It still reaches the result (and is not `===`
+  `store.getState()`) when nested deeper (`{ deep: { root: s } }`), inside a frozen or larger
+  array/object, or inside a `Map`/`Set`/class instance. Return the slices you need instead of the root.
 
 ---
 

@@ -30,7 +30,7 @@ Please include a minimal reproduction, affected version, and impact summary. Do 
 - **Defensive snapshots & immutability:**
   - `getLensMetrics(store)` returns fresh defensive copies of `sliceDirtyCounts` and `lastDirty`.
   - `createEntityLens` freezes shared empty singletons (`EMPTY_IDS`, `EMPTY_ENTITIES_MAP`).
-  - `createProxySelector` exposes read-only Proxies (`set`, `deleteProperty` and `defineProperty` traps throw a descriptive `TypeError`) and unwraps returned proxies. Frozen/sealed objects are wrapped with empty, lazily filled shadow targets, so state is never copied wholesale or mutated.
+  - `createProxySelector` exposes read-only Proxies (`set`, `deleteProperty` and `defineProperty` traps throw a descriptive `TypeError`) and unwraps returned proxies. Frozen/sealed objects are wrapped with empty shadow targets that are filled lazily, one property at a time, only when the selector inspects descriptors (e.g. enumerates the object); state is never mutated, and a plain property read copies nothing.
 - **Bounded memory & GC hygiene:**
   - `LRU`, `createSmartSelector` (`'lru'`), `createEntityLens`, and `createProxySelector` (`'lru'`) enforce bounded capacities.
   - `'weakmap'` modes use `WeakMap` references so discarded state objects can be garbage collected. In `createSmartSelector({ memoize: 'weakmap' })`, branches for primitive-only arguments (or a custom `key` returning primitives) are kept in a `Map` that is not size-bounded; use `'lru'` for unbounded primitive key spaces.

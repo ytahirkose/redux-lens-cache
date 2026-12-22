@@ -11,7 +11,7 @@ import {
   type EntityState
 } from '@reduxjs/toolkit';
 import { legacy_createStore as createStore, type Reducer } from 'redux';
-import { Provider } from 'react-redux';
+import { Provider, shallowEqual as rrShallowEqual, useSelector } from 'react-redux';
 import {
   applyLensEnhancer,
   applyRTKLensEnhancer,
@@ -86,6 +86,47 @@ describe('useSmartSelector honours <Provider serverState> (SSR + hydration)', ()
     expect(container.textContent).toBe('client');
     act(() => root!.unmount());
     container.remove();
+  });
+
+  it('equalityFn/shallow applies across the server -> client snapshot boundary (no extra render, useSelector parity)', async () => {
+    type U = { u: { a: number } };
+    const makeU = () =>
+      createStore(((s: U = { u: { a: 1 } }) => s) as Reducer<U>, applyLensEnhancer());
+    const count = async (useHook: (renders: () => void) => void) => {
+      let renders = 0;
+      function C() {
+        useHook(() => {
+          renders++;
+        });
+        return <b>x</b>;
+      }
+      const container = document.createElement('div');
+      container.innerHTML = renderToString(<Provider store={makeU()}><C /></Provider>);
+      document.body.appendChild(container);
+      renders = 0;
+      let root: ReturnType<typeof hydrateRoot> | undefined;
+      // Content-equal but a different reference (as with JSON-preloaded state).
+      const serverState: U = JSON.parse(JSON.stringify({ u: { a: 1 } }));
+      await act(async () => {
+        root = hydrateRoot(container, <Provider store={makeU()} serverState={serverState}><C /></Provider>);
+      });
+      act(() => root!.unmount());
+      container.remove();
+      return renders;
+    };
+    const lens = await count((onRender) => {
+      onRender();
+      useSmartSelector((s: U) => ({ a: s.u.a }), { shallow: true });
+    });
+    const rr = await count((onRender) => {
+      onRender();
+      useSelector((s: U) => ({ a: s.u.a }), {
+        equalityFn: rrShallowEqual,
+        devModeChecks: { stabilityCheck: 'never', identityFunctionCheck: 'never' }
+      });
+    });
+    expect(rr).toBe(1);
+    expect(lens).toBe(rr);
   });
 
   it('without serverState the server snapshot is the store state (unchanged)', () => {
@@ -315,6 +356,20 @@ describe('createEntityLens reference stability', () => {
     r2.forEach((value, i) => expect(value, `selector #${i}`).toBe(r1[i]));
   });
 
+  it('documents the known limitation: in-place mutation of entities/ids (anti-pattern) is not picked up', () => {
+    const lens = createEntityLens<Root, Todo, 'todos'>('todos');
+    const entities: Record<string, Todo> = { a: { id: 'a', done: false, title: 'A' } };
+    const ids = ['a'];
+    const s1 = { todos: { ids, entities, status: 'idle' } } as unknown as Root;
+    const all1 = lens.selectAll(s1);
+    expect(all1.map((t) => t.title)).toEqual(['A']);
+    // Mutating reducer: same `ids`/`entities` references, new slice object.
+    entities.b = { id: 'b', done: false, title: 'B' };
+    ids.push('b');
+    const s2 = { todos: { ids, entities, status: 'idle' } } as unknown as Root;
+    expect(lens.selectAll(s2)).toBe(all1);
+  });
+
   it('returns a new array when an entity is updated (new entities object, same ids)', () => {
     const store = makeStore();
     const lens = createEntityLens<Root, Todo, 'todos'>('todos');
@@ -395,6 +450,41 @@ describe('useSmartSelector auto-tracking does not leak its tracking proxy', () =
     expect(objResult!.root).toBe(store.getState());
     expect(arrResult![0]).toBe(store.getState());
     expect(arrResult![1]).toBe(store.getState().a);
+  });
+});
+
+describe('unwrapRootProxy edge cases', () => {
+  it('never throws for non-writable / non-configurable result properties holding the root', () => {
+    type T = { a: number };
+    const store = createStore(((s: T = { a: 1 }) => s) as Reducer<T>, applyLensEnhancer());
+    let result: { root?: unknown; other?: number } | undefined;
+    function C() {
+      result = useSmartSelector((s: T) =>
+        Object.defineProperty({ other: s.a }, 'root', { value: s, enumerable: true })
+      );
+      return null;
+    }
+    expect(() => render(<Provider store={store}><C /></Provider>)).not.toThrow();
+    expect(result!.root).toBe(store.getState());
+    expect(result!.other).toBe(1);
+    expect(Object.getOwnPropertyDescriptor(result, 'root')).toMatchObject({ writable: false, configurable: false });
+  });
+
+  it('does not scan large array results (size cap)', () => {
+    type T = { a: number };
+    const store = createStore(((s: T = { a: 1 }) => s) as Reducer<T>, applyLensEnhancer());
+    let result: unknown[] | undefined;
+    function C() {
+      result = useSmartSelector((s: T) => {
+        const out: unknown[] = new Array(100).fill(0);
+        out[99] = s;
+        return out;
+      });
+      return null;
+    }
+    render(<Provider store={store}><C /></Provider>);
+    // Documented limitation: arrays with more than 64 items are returned unchanged.
+    expect(result![99]).not.toBe(store.getState());
   });
 });
 

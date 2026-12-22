@@ -361,7 +361,9 @@ export function createProxySelector<S, R>(
             desc = origDesc;
           } else if (origDesc) {
             desc = Reflect.getOwnPropertyDescriptor(t, prop);
-            if (!desc || desc.configurable) {
+            // Mirror once per evaluation: `orig` is non-extensible state, so a mirrored
+            // descriptor stays valid (an array's own `length` comes from the shadow itself).
+            if (!desc) {
               // Mirror the property onto the shadow as configurable (the shape the 1.x eager
               // shadow copy reported), so the trap result is compatible with the target.
               const mirrored: PropertyDescriptor =

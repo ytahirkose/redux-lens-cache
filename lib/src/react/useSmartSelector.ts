@@ -52,7 +52,7 @@ export interface UseSmartSelectorOptions<TSelected, TSliceKey extends string = s
   context?: React.Context<ReactReduxContextValue<any, any> | null>;
 }
 
-/** Larger plain-object results are almost always state sub-trees; they are not scanned. */
+/** Larger plain-object/array results are almost always state sub-trees; they are not scanned. */
 const MAX_UNWRAP_SCAN_KEYS = 64;
 
 /**
@@ -65,23 +65,26 @@ function unwrapRootProxy<T>(result: T, proxy: object, state: unknown): T {
   if ((result as unknown) === proxy) return state as T;
   if (!isPlainObjectOrArray(result) || !Object.isExtensible(result)) return result;
   if (Array.isArray(result)) {
-    if (result.indexOf(proxy) === -1) return result;
+    if (result.length > MAX_UNWRAP_SCAN_KEYS || result.indexOf(proxy) === -1) return result;
     return result.map((v) => (v === proxy ? state : v)) as unknown as T;
   }
   const obj = result as Record<string, unknown>;
   const keys = Object.keys(obj);
   if (keys.length > MAX_UNWRAP_SCAN_KEYS) return result;
-  let copy: Record<string, unknown> | undefined;
+  let descs: PropertyDescriptorMap | undefined;
   for (let i = 0; i < keys.length; i++) {
     const desc = Object.getOwnPropertyDescriptor(obj, keys[i]);
     if (!desc || !('value' in desc) || desc.value !== proxy) continue;
-    if (!copy) {
-      copy = Object.create(Object.getPrototypeOf(obj)) as Record<string, unknown>;
-      Object.defineProperties(copy, Object.getOwnPropertyDescriptors(obj));
-    }
-    Object.defineProperty(copy, keys[i], { ...desc, value: state });
+    if (!descs) descs = Object.getOwnPropertyDescriptors(obj);
+    descs[keys[i]] = { ...desc, value: state };
   }
-  return (copy ?? obj) as unknown as T;
+  if (!descs) return result;
+  try {
+    // Built from descriptors, so non-writable / non-configurable properties are copied as-is.
+    return Object.create(Object.getPrototypeOf(obj), descs) as T;
+  } catch {
+    return result;
+  }
 }
 
 function evaluateAndTrackSlices<S, TSelected>(
@@ -258,9 +261,15 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
       }
     };
 
+    // Server/hydration snapshot memo. Declared before `settle` so the first client snapshot after
+    // hydration reuses the hydrated value when `equalityFn`/`shallow` says it is equal
+    // (react-redux `useSelector` parity: no extra post-hydration render).
+    let serverMemo: { state: S; sel: TSelected } | undefined;
+
     const settle = (next: TSelected): TSelected => {
       if (memo) return equality(memo.sel, next) ? memo.sel : next;
       if (hasPrev) return equality(prevValue, next) ? prevValue : next;
+      if (serverMemo && equality(serverMemo.sel, next)) return serverMemo.sel;
       return next;
     };
 
@@ -321,7 +330,6 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
 
     // Server/hydration snapshot: `<Provider serverState>` when given (react-redux parity),
     // otherwise the live store state. Memoized on the server state reference.
-    let serverMemo: { state: S; sel: TSelected } | undefined;
     const serverSnapshot = getServerState
       ? (): TSelected => {
           const serverState = getServerState();
