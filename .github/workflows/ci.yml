@@ -34,8 +34,10 @@ jobs:
     - name: Install dependencies
       run: pnpm install --frozen-lockfile
 
-    - name: Type check
-      run: pnpm run typecheck
+    - name: Type check (library + tests)
+      run: |
+        pnpm run typecheck
+        pnpm --filter react-lens-cache run typecheck:test
 
     - name: Run linter
       run: pnpm run lint
@@ -46,15 +48,62 @@ jobs:
     - name: Build library
       run: pnpm run build
 
-    - name: Verify "use client" directive and tarball contents
+    - name: Smoke test the built package (ESM + CJS, SSR)
+      run: pnpm --filter react-lens-cache run smoke
+
+    - name: Verify "use client" directive, bundle size and tarball contents
       working-directory: lib
       run: |
         head -c 13 dist/index.js | grep -q '"use client";'
         head -c 13 dist/index.cjs | grep -q '"use client";'
+        node -e "const s=require('zlib').gzipSync(require('fs').readFileSync('dist/index.js'),{level:9}).length; console.log('ESM gzip bytes:', s); if (s > 9216) { console.error('Bundle size budget (9 KiB gzip) exceeded'); process.exit(1); }"
         npm pack --dry-run
+
+    - name: Package lint (publint, are-the-types-wrong)
+      if: matrix.node-version == '24.x'
+      working-directory: lib
+      run: |
+        npx --yes publint@0.3 --strict
+        npx --yes @arethetypeswrong/cli@0.18 --pack . --exclude-entrypoints ./llms.txt ./llms-full.txt
+
+    - name: Docs mirror is in sync (pnpm docs:sync)
+      if: matrix.node-version == '24.x'
+      run: |
+        pnpm run docs:sync
+        git diff --exit-code
 
     - name: Build example app
       run: pnpm --filter rtk-app build
+
+  node-18-dist:
+    # engines.node is ">=18". The dev toolchain (vitest 4) needs Node 20+, so the package is built
+    # on Node 22 and the built dist is smoke-tested on Node 18.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 10
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+        cache: pnpm
+
+    - name: Install & build
+      run: pnpm install --frozen-lockfile && pnpm run build
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 18.x
+
+    - name: Smoke test dist on Node 18
+      working-directory: lib
+      run: |
+        node --version
+        node scripts/smoke-dist.mjs
 
   react-18:
     # Peer range is react >=18 / react-redux >=8: run the suite against the oldest supported majors.
@@ -80,3 +129,76 @@ jobs:
 
     - name: Run tests
       run: pnpm run test
+
+  peers-min:
+    # Installs the packed tarball into a fresh consumer with the OLDEST supported peers
+    # (redux 4, @reduxjs/toolkit 1.9, react 18, react-redux 8), type-checks a consumer file
+    # without skipLibCheck and runs the dist smoke test on Node 22 and Node 18.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 10
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+        cache: pnpm
+
+    - name: Build and pack
+      run: |
+        pnpm install --frozen-lockfile
+        pnpm run build
+        cd lib && npm pack --pack-destination "$RUNNER_TEMP"
+
+    - name: Create consumer with oldest peers, type-check and smoke test
+      working-directory: ${{ runner.temp }}
+      run: |
+        mkdir consumer && cd consumer
+        npm init -y > /dev/null
+        npm install --no-audit --no-fund ../react-lens-cache-*.tgz redux@4 @reduxjs/toolkit@1.9 react@18 react-dom@18 react-redux@8 @types/react@18 typescript@5
+        cp "$GITHUB_WORKSPACE/lib/scripts/consumer-types.ts" consumer.ts
+        npx tsc --noEmit --strict --moduleResolution bundler --module esnext --target es2020 --jsx react-jsx consumer.ts
+        node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 18.x
+
+    - name: Smoke test with oldest peers on Node 18
+      working-directory: ${{ runner.temp }}/consumer
+      run: node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
+
+  next-peers-canary:
+    # Informational only: react-redux 10 / RTK 3 are ESM-only. Must never block a release.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 10
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24.x
+        cache: pnpm
+
+    - name: Build and pack
+      run: |
+        pnpm install --frozen-lockfile
+        pnpm run build
+        cd lib && npm pack --pack-destination "$RUNNER_TEMP"
+
+    - name: Smoke test against react-redux@next / @reduxjs/toolkit@next
+      working-directory: ${{ runner.temp }}
+      run: |
+        mkdir canary && cd canary
+        npm init -y > /dev/null
+        npm install --no-audit --no-fund ../react-lens-cache-*.tgz react@latest react-dom@latest react-redux@next redux@latest @reduxjs/toolkit@next
+        node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
