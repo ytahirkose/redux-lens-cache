@@ -159,7 +159,7 @@ jobs:
       run: |
         mkdir consumer && cd consumer
         npm init -y > /dev/null
-        npm install --no-audit --no-fund ../react-lens-cache-*.tgz redux@4 @reduxjs/toolkit@1.9 react@18 react-dom@18 react-redux@8 @types/react@18 typescript@5
+        npm install --no-audit --no-fund ../react-lens-cache-*.tgz redux@4 @reduxjs/toolkit@1.9 react@18 react-dom@18 react-redux@8 @types/react@18 @types/react-dom@18 typescript@5
         cp "$GITHUB_WORKSPACE/lib/scripts/consumer-types.ts" consumer.ts
         npx tsc --noEmit --strict --moduleResolution bundler --module esnext --target es2020 --jsx react-jsx consumer.ts
         node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
@@ -173,7 +173,7 @@ jobs:
       run: node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
 
   next-peers-canary:
-    # Informational only: react-redux 10 / RTK 3 are ESM-only. Must never block a release.
+    # Informational only: newest published peers (the `next` dist-tags are stale: react-redux@next is 9.0.0-rc.0). Must never block a release.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -195,10 +195,10 @@ jobs:
         pnpm run build
         cd lib && npm pack --pack-destination "$RUNNER_TEMP"
 
-    - name: Smoke test against react-redux@next / @reduxjs/toolkit@next
+    - name: Smoke test against the newest react-redux / @reduxjs/toolkit releases
       working-directory: ${{ runner.temp }}
       run: |
         mkdir canary && cd canary
         npm init -y > /dev/null
-        npm install --no-audit --no-fund ../react-lens-cache-*.tgz react@latest react-dom@latest react-redux@next redux@latest @reduxjs/toolkit@next
+        npm install --no-audit --no-fund ../react-lens-cache-*.tgz react@latest react-dom@latest react-redux@latest redux@latest @reduxjs/toolkit@latest
         node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
