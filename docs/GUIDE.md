@@ -1,6 +1,6 @@
 # react-lens-cache Full Guide
 
-> Fine-grained, slice-aware Redux & Redux Toolkit selector with LRU caching and React 18/19 `useSyncExternalStore` support.
+> Fine-grained, slice-aware Redux & Redux Toolkit selectors: per-slice versions, proxy-tracked memoization, entity lenses and React 18/19 `useSyncExternalStore` support (SSR + `serverState`). npm package: `react-lens-cache` (repository: `redux-lens-cache`).
 
 - **[Live Interactive Demo →](https://ytahirkose.github.io/redux-lens-cache/)**
 - **[Package README →](https://github.com/ytahirkose/redux-lens-cache/blob/main/lib/README.md)**
@@ -9,7 +9,7 @@
 
 ## Why `react-lens-cache`?
 
-In standard React Redux apps, every `store.dispatch()` notifies every mounted `useSelector` subscriber, causing unrelated selectors to recompute on every dispatch—and derived-object selectors to trigger unnecessary component re-renders.
+In standard React Redux apps, every `store.dispatch()` notifies every mounted `useSelector` subscriber, so every selector runs on every dispatch, including selectors for unrelated slices. react-redux then skips the re-render when the selected value is unchanged (`Object.is`), so the cost is selector execution, plus re-renders for selectors that build new objects/arrays.
 
 `react-lens-cache` wraps your reducer with `applyLensEnhancer()` (`applyRTKLensEnhancer()`) to synchronously track per-slice version numbers during state reduction. `useSmartSelector()` checks only the slice versions that your selector actually reads (either via `{ slice }` hint or production-safe automatic Proxy access tracking).
 
@@ -52,14 +52,24 @@ const ProductCard = React.memo(({ id }: { id: string }) => {
 });
 ```
 
-### Benchmark Snapshot (50-component form / catalog benchmark)
+### Benchmark: what is actually saved
 
-| Metric | Normal Redux | `react-lens-cache` | Improvement |
-|--------|--------------|--------------------|-------------|
-| **Renders per keystroke** | 52 | 1 | **98.1% reduction** |
-| **Total renders (5 keystrokes)** | 260 | 5 | **98.1% reduction** |
-| **Render time per keystroke** | 10ms | 2ms | **80% faster** |
-| **Total time (5 keystrokes)** | 50ms | 10ms | **80% faster** |
+Measured by `lib/src/__tests__/benchmark-counts.test.tsx` (deterministic counts, not timings; run
+`pnpm --filter react-lens-cache exec vitest --run benchmark-counts`): an RTK store with `user`, `products` (50 rows) and `ui`, a tree of
+52 components (name field, modal, 50 memoized product rows), and 10 keystrokes in the name field
+(10 dispatches to `user`).
+
+| Hook | Selector executions | Component renders |
+|------|--------------------:|------------------:|
+| `useSelector` | 520 (52 selectors × 10 dispatches) | 10 |
+| `useSmartSelector` with `slice` hints | 10 | 10 |
+| `useSmartSelector` auto-tracked (no `slice`) | 10 | 10 |
+
+Renders are identical because react-redux also bails out when a selector returns the same value.
+The saving is the work done by selectors on unrelated slices: it grows with the number of mounted
+selectors and with how expensive they are (filtering, sorting, deriving objects). Selectors that
+derive new objects/arrays also re-render on every dispatch with `useSelector` unless memoized;
+`useSmartSelector` does not even run them when their slices did not change.
 
 ---
 
@@ -153,6 +163,24 @@ const autoSummary = useAppSmartSelector((s) => `${s.user.name} (${s.cart.count})
 If `slice` is given but the selector also reads another top-level slice, the component would miss updates
 to that slice. In development, `useSmartSelector` warns about this once per component (`sliceCheck`).
 
+Opt-in: `stabilityCheck: 'once'` (dev only) calls the selector twice on its first computation and warns
+when the two results are not equal (by `equalityFn` / `shallow`), i.e. the selector builds a new
+object or array on every call.
+
+### 4. Server rendering and hydration (`serverState`)
+
+`useSmartSelector` passes a server snapshot to `useSyncExternalStore`, like `useSelector`. When the
+react-redux `<Provider serverState={...}>` prop is set, that state is used for server rendering and
+for hydration, so the first client render matches the HTML even if the client store has already
+changed. Without `serverState`, the store's current state is used.
+
+```tsx
+// Next.js pages / custom SSR: hydrate with the state the HTML was rendered from
+<Provider store={clientStore} serverState={window.__PRELOADED_STATE__}>
+  <App />
+</Provider>
+```
+
 ---
 
 ## Recipes
@@ -179,7 +207,11 @@ const ProductCard = React.memo(({ id }: { id: string }) => {
 
 ### Redux Toolkit `createEntityAdapter` (`createEntityLens`)
 
-`createEntityLens` wraps normalized `{ ids, entities }` entity slices in a `WeakMap` + bounded `LRU` cache so unrelated slice updates return cached entities and **reference-identical** `selectMany()` arrays in O(1):
+`createEntityLens` builds selectors for normalized `{ ids, entities }` slices. Results are memoized on
+the slice's `ids` and `entities` references (in a `WeakMap`), so changes to other slices **and to
+non-entity fields of the same slice** (`status`, `error`) return the same entity objects and the same
+arrays. `selectById` is O(1); list selectors are O(n) when the entities or ids change, and
+`selectMany` / `selectWhere` keep their previous array when the entities they return are unchanged:
 
 ```tsx
 import { configureStore, createEntityAdapter, createSlice } from '@reduxjs/toolkit';
@@ -213,10 +245,9 @@ export const store = configureStore({
 export type RootState = ReturnType<typeof store.getState>;
 const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
 
-// Create one entity lens per normalized slice
-export const ordersLens = createEntityLens<RootState, Order, 'orders'>('orders', {
-  maxSize: 500
-});
+// Create one entity lens per normalized slice (the entity type is inferred from RootState)
+export const ordersLens = createEntityLens.withTypes<RootState>()('orders', { maxSize: 500 });
+// Equivalent explicit form: createEntityLens<RootState, Order, 'orders'>('orders', { maxSize: 500 })
 
 // O(1) row lookup — never re-runs when `ui` or other slices dispatch.
 // `selectById(id)` / `selectMany(ids)` return cached, referentially stable selectors per
@@ -226,7 +257,8 @@ function OrderRow({ id }: { id: string }) {
   return order ? <div>{order.customer}: ${order.total}</div> : null;
 }
 
-// Stable array reference while the `orders` slice object & requested IDs are unchanged
+// Stable array reference while the requested orders are unchanged (other orders, `status`
+// fields and other slices can change freely)
 function PinnedOrders({ ids }: { ids: string[] }) {
   const pinned = useAppSmartSelector(ordersLens.selectMany(ids), { slice: 'orders' });
   const total = useAppSmartSelector(ordersLens.selectTotal, { slice: 'orders' });
@@ -265,9 +297,13 @@ const selectVisibleByCategory = createSmartSelector(
   { cacheSize: 50 }
 );
 
+// Hoist the endpoint selector: creating it inline would give `useSmartSelector` a new selector
+// on every render.
+const selectProductsQuery = catalogApi.endpoints.getProducts.select();
+
 function FilteredCatalog({ category }: { category: string }) {
   const queryState = useSmartSelector(
-    (s: ReturnType<typeof store.getState>) => catalogApi.endpoints.getProducts.select()(s),
+    (s: ReturnType<typeof store.getState>) => selectProductsQuery(s),
     { slice: 'catalogApi' }
   );
   const items = selectVisibleByCategory(queryState.data ?? [], category);
@@ -284,16 +320,17 @@ import { createSmartSelector } from 'react-lens-cache';
 
 const selectFilteredProducts = createSmartSelector(
   (items: Product[], category: string) => items.filter((p) => p.category === category),
-  {
-    cacheSize: 100,
-    key: (items, category) => `${items.length}:${category}`
-  }
+  { cacheSize: 100 }
 );
 
 const electronics = selectFilteredProducts(items, 'electronics');
 console.log(selectFilteredProducts.getStats()); // { hits: 0, misses: 1, size: 1 }
 selectFilteredProducts.clearCache();
 ```
+
+A custom `key` must capture **every** input that affects the result. For example
+`key: (items, category) => category` would return stale results after `items` changes; keep the
+default key (argument identity) unless you know the inputs are equivalent.
 
 ### AI Chat / LLM Token Streaming
 
@@ -346,12 +383,46 @@ function StreamingBubble() {
 // for await (const token of stream) store.dispatch(chat.actions.tokenReceived(token));
 ```
 
-Use `getLensMetrics(store)` to check the effect: `sliceDirtyCounts.chat` grows per token, while other slices stay flat.
+Models can emit hundreds of tokens per second, more than the screen can show. Coalescing tokens to one
+dispatch per animation frame cuts the dispatch count (and every subscriber notification) without
+changing what the user sees:
+
+```ts
+// One dispatch per frame instead of one per token.
+async function pipeStream(stream: AsyncIterable<string>, dispatch: AppDispatch) {
+  let pending = '';
+  let scheduled = false;
+  const flush = () => {
+    scheduled = false;
+    if (pending) dispatch(chat.actions.tokenReceived(pending));
+    pending = '';
+  };
+  for await (const token of stream) {
+    pending += token;
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(flush);
+    }
+  }
+  flush();
+}
+```
+
+Use `getLensMetrics(store)` to check the effect: `sliceDirtyCounts.chat` grows per dispatch, while other
+slices stay flat. Call `resetLensMetrics(store)` before a measurement to start from zero.
 
 ### Concurrent Transitions (`dispatchTransition`)
 
-Wrap non-urgent state updates in React 18/19 `startTransition`. The second argument can be a
-callback (which receives the `dispatch` you passed), a plain action, or an array of actions:
+`dispatchTransition` runs dispatches inside React 18/19 `startTransition`. The second argument can be a
+callback (which receives the `dispatch` you passed), a plain action, or an array of actions.
+
+What it does **not** do: make Redux-driven re-renders interruptible. React renders updates of external
+stores read through `useSyncExternalStore` (react-redux `useSelector` and `useSmartSelector`) as
+blocking updates, even inside a transition ([React docs](https://react.dev/reference/react/useSyncExternalStore#caveats),
+[react-redux#2086](https://github.com/reduxjs/react-redux/issues/2086)). React state updates
+(`useState`, `useReducer`) made in the same callback are treated as non-urgent transition updates.
+For large Redux-driven lists, reduce the work instead (slice hints, `createProxySelector`, entity
+lenses), or keep the urgent input in local state and debounce the dispatch.
 
 ```ts
 import { dispatchTransition } from 'react-lens-cache';
@@ -374,9 +445,12 @@ dispatchTransition(dispatch, [setSearchFilter(nextQuery), setPage(1)]);
 | `shallow` | `boolean` | `false` | Compare selected object/array with `shallowEqual` |
 | `equalityFn` | `(a: T, b: T) => boolean` | `Object.is` | Custom equality function |
 | `sliceCheck` | `'once' \| 'always' \| 'never'` | `'once'` | Dev-only (skipped when `NODE_ENV === 'production'`): warns when the selector reads top-level slices that `slice` does not list. Such a component would silently miss updates |
+| `stabilityCheck` | `'once' \| 'always' \| 'never'` | `'never'` | Opt-in, dev-only: calls the selector a second time with the same state and warns if the results are not equal (by `equalityFn`/`shallow`) |
 | `context` | `React.Context` | `ReactReduxContext` | Custom context passed to `<Provider context={...}>` |
 
 Note: If `applyLensEnhancer` is not attached to the store, `useSmartSelector` automatically falls back to standard `Object.is` state-reference caching.
+
+Note: for server rendering and hydration the hook uses react-redux `<Provider serverState>` when it is set (like `useSelector`), otherwise the store state.
 
 Note: the slice-version cache is keyed on the selector's identity. An inline arrow selector is a new
 function on every render, so it is re-evaluated on each render of its component (still not on unrelated
@@ -397,8 +471,9 @@ useAppSmartSelector((s) => s.user.name, { slice: 'user' }); // 'usr' would be a 
 
 | Option / Member | Type | Description |
 |-----------------|------|-------------|
-| `cacheSize` | `number` | Max LRU entries (default `200`) |
-| `key` | `(...args) => K` | Custom cache key generator |
+| `memoize` | `'lru' \| 'weakmap'` | `'lru'` (default): bounded LRU. `'weakmap'`: WeakMap trie keyed by object/function/unique-symbol arguments (GC-friendly, Reselect v5 style). In `'weakmap'` mode `size`/`.cacheSize` report `0`, `clearCache()` fires no `'cleared'` evictions, and branches for primitive-only arguments live in a `Map` that is **not** size-bounded |
+| `cacheSize` | `number` | Max LRU entries (default `200`; non-finite values fall back to `200`) |
+| `key` | `(...args) => K` | Custom cache key generator. Must capture every input that affects the result |
 | `ttl` | `number` | Entry time-to-live in ms. Expired entries are pruned lazily on read, `.has()`, cache writes, `.cacheSize` and `.getStats()` (no timers) |
 | `onEvict` | `(key, value, reason) => void` | Called whenever an entry leaves the cache; `reason` is `'capacity' \| 'expired' \| 'invalidated' \| 'cleared'` |
 | `.getStats()` | `() => { hits, misses, size }` | Live cache telemetry (`size` excludes expired entries) |
@@ -409,18 +484,18 @@ useAppSmartSelector((s) => s.user.name, { slice: 'user' }); // 'usr' would be a 
 
 ### `createEntityLens<TState, TEntity, K>(sliceKey, options?)`
 
-Creates O(1) WeakMap + bounded LRU-cached selectors for Redux Toolkit `createEntityAdapter` slices (`{ ids, entities }`):
+Creates memoized selectors for Redux Toolkit `createEntityAdapter` slices (`{ ids, entities }`). Results are memoized on the slice's `ids` / `entities` references (a `WeakMap` keyed by `entities`), so non-entity slice fields and other slices never create new results. `createEntityLens.withTypes<RootState>()(sliceKey, options?)` infers the entity type from `RootState[sliceKey]`.
 
 | Member | Signature | Description |
 |--------|-----------|-------------|
-| `options.maxSize` | `number` | Max entries per cache (default `500`). Caches live per slice **object** (a new one starts when the slice reference changes): `selectById` lookups, `selectMany` arrays, `selectWhere` results; also bounds the cached `selectById(id)` / `selectMany(ids)` selector functions |
-| `.selectById(id)` | `(id: EntityId) => (state: TState) => TEntity \| undefined` | O(1) lookup cached per slice object; the returned selector is cached per `id` (stable identity) |
-| `.selectIds` | `(state: TState) => Array<EntityId>` | Cached `ids` array for the slice |
-| `.selectTotal` | `(state: TState) => number` | Cached entity count for the slice |
-| `.selectMany(ids)` | `(ids: ReadonlyArray<EntityId>) => (state: TState) => TEntity[]` | Returns identical cached array reference until the slice object or IDs change; the returned selector is cached per ID list |
-| `.selectAll` | `(state: TState) => TEntity[]` | All entities in `ids` order, memoized per slice object |
+| `options.maxSize` | `number` | Max entries per bounded cache (default `500`): the cached `selectById(id)` / `selectMany(ids)` selector functions, and the `selectMany` / `selectWhere` result caches kept per `entities` object |
+| `.selectById(id)` | `(id: EntityId) => (state: TState) => TEntity \| undefined` | O(1) lookup, memoized on `entities`; the returned selector is cached per `id` (stable identity) |
+| `.selectIds` | `(state: TState) => Array<EntityId>` | The slice's `ids` array |
+| `.selectTotal` | `(state: TState) => number` | Number of IDs |
+| `.selectMany(ids)` | `(ids: ReadonlyArray<EntityId>) => (state: TState) => TEntity[]` | Entities for `ids` (missing IDs skipped). Keeps the same array while those entities are unchanged; the returned selector is cached per ID list |
+| `.selectAll` | `(state: TState) => TEntity[]` | All entities in `ids` order, memoized on `ids` + `entities` |
 | `.selectEntities` | `(state: TState) => Record<EntityId, TEntity \| undefined>` | The slice's `entities` dictionary |
-| `.selectWhere(predicate, cacheKey?)` | `(predicate, cacheKey?) => (state: TState) => TEntity[]` | Filtered list memoized per slice object, keyed by `cacheKey` (or predicate identity). The returned selector is **not** cached — hoist it or wrap it in `useMemo` |
+| `.selectWhere(predicate, cacheKey?)` | `(predicate, cacheKey?) => (state: TState) => TEntity[]` | Matching entities in `ids` order, cached per `entities` object under `cacheKey` (or predicate identity); keeps the same array while the matches are unchanged. Use a distinct `cacheKey` per distinct predicate. The returned selector is **not** cached — hoist it or wrap it in `useMemo` |
 
 ### `applyLensEnhancer(options?)` / `applyRTKLensEnhancer(options?)`
 
@@ -435,7 +510,7 @@ Redux store enhancer attaching synchronous slice-version metadata (`store.__lens
 
 ### `dispatchTransition(dispatch, work)`
 
-Runs `work` inside `React.startTransition`. `work` is a callback `(dispatch) => void`, an action, or an array of actions.
+Runs `work` inside `React.startTransition`. `work` is a callback `(dispatch) => void`, an action, or an array of actions. Store-driven renders (`useSelector`/`useSmartSelector`) stay blocking; see [Concurrent Transitions](#concurrent-transitions-dispatchtransition).
 
 ### `createProxySelector(selector, options?)`
 
@@ -443,7 +518,7 @@ Creates a deep read-only Proxy-tracked selector (`proxy-memoize` parity) that re
 
 | Option / Member | Type | Description |
 |-----------------|------|-------------|
-| `maxSize` | `number` | Max cached snapshots in `'lru'` mode (default `10`) |
+| `maxSize` | `number` | Max cached snapshots in `'lru'` mode (default `10`; non-finite values fall back to `10`) |
 | `memoize` | `'lru' \| 'weakmap'` | `'lru'` (default) or GC-friendly `'weakmap'` root cache with single last-access-tree fast path |
 | `equalityFn` | `(a: R, b: R) => boolean` | Preserves previous result reference on equal recompute (default `Object.is`) |
 | `.getStats()` | `() => { hits, misses, size }` | Cache telemetry (`size` is `0` in `'weakmap'` mode) |
@@ -451,26 +526,67 @@ Creates a deep read-only Proxy-tracked selector (`proxy-memoize` parity) that re
 
 State is read-only inside the selector: mutating it (`s.items.sort()`, `delete s.x`) throws a descriptive
 `TypeError`, so copy first (`[...s.items].sort()`). Values that leave the selector are unwrapped to the
-original objects. Proxies nested inside `Map`/`Set`/class instances you construct are not unwrapped, so
-return plain objects and arrays, or IDs.
+original objects. Proxies nested inside `Map`/`Set`/class instances you construct, or returned through
+getters, are not unwrapped, so return plain objects and arrays, or IDs.
 
-### `getLensMetrics(store)`
+Inside the selector, tracked objects are proxies: comparisons with references from *outside* the
+selector do not match (`s.items.indexOf(rawItem)` is `-1`, `s.items.find(...) === rawItem` is `false`,
+`s.items.includes(rawItem)` is `false`). Compare IDs instead. Comparing two values that both come from
+the state (`s.selected === s.items[0]`) works.
 
-Returns a defensive, JSON-serializable snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns a zeroed snapshot gracefully for stores without `applyLensEnhancer`.
+Frozen or sealed state (Immer/RTK) is wrapped lazily: reading one entry of a large frozen dictionary
+does not copy the dictionary.
+
+### `getLensMetrics(store)` / `resetLensMetrics(store)`
+
+`getLensMetrics` returns a defensive, JSON-serializable snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns a zeroed snapshot gracefully for stores without `applyLensEnhancer`.
+
+`resetLensMetrics` zeroes `totalDispatches`, `noopDispatches` and `sliceDirtyCounts` (e.g. between benchmark runs). It does not touch slice versions, `version` or `lastDirty`, so selector caches stay valid.
 
 ### Utilities & Debug
 
 - **`shallowEqual(a, b)`**: Shallow equality helper (handles arrays vs objects, `Date`, `RegExp`, `Map`, `Set`, and plain objects).
 - **`diffTopLevel(prev, next, paths?)`**: Returns changed own top-level slice keys between two state objects (returns `['__root__']` for primitives and non-plain built-ins).
-- **`LRU<K, V>`**: Standalone bounded LRU cache (`new LRU(limit?, onEvict?)`) with `.get()`, `.peek()`, `.set()`, `.has()`, `.delete()`, `.clear()`, `.keys()`, `.size`.
+- **`LRU<K, V>`**: Standalone bounded LRU cache (`new LRU(limit?, onEvict?)`, `limit` default `200`; non-finite values fall back to `200`) with `.get()`, `.peek()`, `.set()`, `.has()`, `.delete()`, `.clear()`, `.keys()`, `.size`.
 - **`logLastDirty(store, label?)`**: Logs `store.__lens.lastDirty` slice keys for debugging (safely no-ops when `store` or `__lens` is missing).
+
+---
+
+## Troubleshooting
+
+Dev warnings and errors from `react-lens-cache` link here.
+
+- **`useSmartSelector (...): the selector read "x" but \`slice\` only lists [...]`** (`sliceCheck`):
+  the component would miss updates to `x`. Add every top-level slice the selector reads to `slice`,
+  or omit `slice` to track slices automatically. Silence with `sliceCheck: 'never'` only if the extra
+  read never changes the result.
+- **`useSmartSelector (...): the selector returned a different result when called twice`**
+  (`stabilityCheck`, opt-in): the selector builds a new object/array on every call, so its component
+  re-renders whenever its slices change. Memoize it (`createProxySelector`, `createSmartSelector`) or
+  pass `shallow: true` / `equalityFn`.
+- **`useSmartSelector must be used under a react-redux <Provider store={store}>`**: render the component
+  inside `<Provider>`; with a custom context, pass the same `context` to `useSmartSelector`.
+- **`createProxySelector: cannot set/delete/define property ...`**: state is read-only inside selectors.
+  Copy before sorting or mutating (`[...s.items].sort()`, `{ ...s.user }`).
+- **`ReactReduxContext not found`** / **`dev.log is enabled but the store has no applyLensEnhancer()`**
+  (`LensProvider`): render `LensProvider` inside `<Provider>` and add the enhancer to the store.
+- **A component never updates**: check the `slice` hint (above), and make sure reducers return new
+  objects instead of mutating state (the library compares references).
+- **Hydration mismatch**: pass the state the HTML was rendered from as `<Provider serverState>`.
+
+### Known limitations
+
+- `useSmartSelector` subscribes to the store directly (not through react-redux's nested
+  `Subscription`). With hooks this makes no difference; legacy `connect()` parents are not notified
+  before hook children.
+- Selector results can only be as fresh as the slice versions: state mutated in place is not detected.
 
 ---
 
 ## Migration from Standard Redux
 
 1. Add `applyRTKLensEnhancer()` (or `applyLensEnhancer()`) to your store enhancers.
-2. Replace `useSelector` calls with `useSmartSelector` (optionally passing `{ slice }` or `{ shallow: true }`).
+2. Replace `useSelector` calls with `useSmartSelector` (optionally passing `{ slice }` or `{ shallow: true }`). Keep `<Provider serverState>` if you use it; it is honoured.
 3. Keep all existing reducers, actions, and thunks unchanged.
 
 ---

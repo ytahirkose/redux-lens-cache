@@ -1,60 +1,46 @@
-# Redux vs react-lens-cache Performance Test Results
+# Performance results (reproducible)
 
-## Test Setup
-- **Test Environment**: Vite + React 18 + TypeScript
-- **Redux Store**: 10,000 items in rows slice + user slice
-- **Components**: 200 visible rows + name input + buttons
-- **Test Actions**: 
-  1. Typing in name input (user slice changes)
-  2. Clicking "Mutate Some Rows" (rows slice changes)
+These numbers are **counts**, not timings, so they are the same on every machine. They come from
+[`lib/src/__tests__/benchmark-counts.test.tsx`](../../lib/src/__tests__/benchmark-counts.test.tsx),
+which asserts them on every CI run.
 
-## Expected Performance Differences
+Reproduce from the repository root:
 
-### Normal Redux (useSelector)
-- **Problem**: Every state change triggers re-render of ALL components using useSelector
-- **Typing Test**: All 200 rows re-render on every keystroke
-- **Mutate Test**: All 200 rows re-render when any row changes
-- **Result**: O(n) re-renders where n = number of components
+```bash
+pnpm --filter react-lens-cache exec vitest --run benchmark-counts
+```
 
-### react-lens-cache (useSmartSelector)
-- **Solution**: Only components using changed slices re-render
-- **Typing Test**: Only Name component re-renders (user slice)
-- **Mutate Test**: Only affected rows re-render (rows slice)
-- **Result**: O(1) re-renders for unrelated changes
+## Setup
 
-## Performance Metrics to Measure
+- Redux Toolkit store with the same shape as this example: one `createSlice` owning
+  `{ user, products, ui }`, plus `applyRTKLensEnhancer()`.
+- `products.items` holds 50 products.
+- Component tree: a name field (`s.user.name`), a modal flag (`s.ui.modal.isOpen`) and 50
+  `React.memo` product rows (`s.products.items[i].name`) — 52 components, one selector each.
+- Scenario: 10 keystrokes in the name field (10 `updateName` dispatches to the `user` slice).
+- react-redux dev-mode checks are disabled for `useSelector` so they do not add extra runs.
 
-1. **Render Count**: Total number of component renders
-2. **Render Time**: Time taken for all renders
-3. **Memory Usage**: Component re-render overhead
-4. **User Experience**: Smoothness of interactions
+## Results
 
-## Test Instructions
+| Hook | Selector executions | Component renders |
+|------|--------------------:|------------------:|
+| `useSelector` | 520 | 10 |
+| `useSmartSelector` with `slice` hints | 10 | 10 |
+| `useSmartSelector` auto-tracked (no `slice`) | 10 | 10 |
 
-1. Open http://localhost:5173
-2. Open browser DevTools Console
-3. Click "Start Performance Test"
-4. Type rapidly in name input
-5. Click "Stop & Analyze" to see results
-6. Switch between Normal Redux and Lens Cache
-7. Compare the render counts and times
+## How to read this
 
-## Expected Results
+- **Renders are equal.** react-redux `useSelector` already skips a re-render when the selected
+  value is `Object.is`-equal to the previous one, so the 50 product rows do not re-render in either
+  case.
+- **Selector executions differ.** With `useSelector`, all 52 selectors run on every dispatch
+  (52 × 10 = 520). With `useSmartSelector`, only the selector that reads the changed `user` slice
+  runs (1 × 10 = 10).
+- The saving therefore scales with the number of mounted selectors and how expensive each one is
+  (filtering, sorting, deriving objects). Cheap property reads like the ones above cost little
+  either way; derived selectors are where the difference shows. Selectors that build new
+  objects/arrays also cause re-renders with `useSelector` unless they are memoized.
 
-### Normal Redux
-- Name input typing: ~200+ renders per keystroke
-- Mutate rows: ~200+ renders
-- Console spam with render logs
-
-### Lens Cache
-- Name input typing: ~1 render per keystroke (only Name component)
-- Mutate rows: ~10 renders (only changed rows)
-- Clean console with minimal logs
-
-## Conclusion
-
-react-lens-cache should provide:
-- **90%+ reduction** in unnecessary re-renders
-- **Smoother user experience** during typing
-- **Better performance** with large state objects
-- **Minimal overhead** (slice tracking is very lightweight)
+Wall-clock timings depend on hardware, React version and dev/prod mode, so none are quoted here.
+The live demo (<https://ytahirkose.github.io/redux-lens-cache/>) shows selector-run and render
+counters for a 5,000-row table that you can run in your own browser.

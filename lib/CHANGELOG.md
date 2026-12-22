@@ -2,6 +2,40 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+### Fixes
+- **`useSmartSelector` ignored `<Provider serverState>`.** Server rendering and hydration used the live store state, while `useSelector` uses `serverState`, so apps passing `serverState` could hit hydration mismatches. The hook now uses react-redux's `getServerState` for its server snapshot when it is set (react-redux >= 8), and the store state otherwise (unchanged).
+- **`createProxySelector` inside `useSmartSelector` on a frozen root state** (a `createSlice`/Immer reducer used as the root reducer) enumerated every top-level key while wrapping the root. With a `slice` hint this gave a false `sliceCheck` warning (`the selector read "other", "(whole state)"`); with auto-tracking the first evaluation subscribed to every slice. Fixed by the lazy shadow targets below.
+- **`useSmartSelector` auto-tracking leaked its tracking proxy** when the state was nested in the result (`s => [s]`, `s => ({ root: s })`). It is now replaced with the real state one level deep (frozen and large results are skipped, so state sub-trees are not scanned).
+- **Docs:** the GUIDE `createSmartSelector` example used `key: (items, category) => \`${items.length}:${category}\``, which returns stale results when `items` changes but keeps its length. The RTK Query recipe created an endpoint selector on every render. Both fixed.
+
+### Performance
+- **`createProxySelector` no longer copies frozen/sealed objects.** Non-extensible objects (RTK/Immer state) are wrapped with an empty, lazily filled shadow target instead of an eager descriptor-by-descriptor copy, so reading one entry of a large frozen dictionary is O(1) instead of O(keys). In a probe with 20,000 frozen entities and 200 forced recomputations, the selector's overhead over plain access dropped from ~1,170 ms to ~19 ms. The shadow decision uses `Object.isExtensible` (O(1)) instead of `Object.isFrozen`/`isSealed`.
+- **`createEntityLens` is memoized on the `ids`/`entities` references** instead of the slice object. Changing a non-entity field of the slice (`status`, `error`) no longer produces new `selectAll`/`selectMany`/`selectWhere` arrays (RTK `getSelectors` parity), and `selectMany`/`selectWhere` keep their previous array when the entities they return are unchanged. Updating an entity or reordering `ids` still produces new arrays. **Reference stability only increases**; no API change.
+- **`createEntityLens` list selectors** read `entities` directly instead of churning the per-slice `byId` LRU: `selectAll` over 20,000 entities is about 3.8× faster (probe: 343 ms → 90 ms for 50 update+select rounds; RTK `selectAll` 81 ms).
+
+### Features
+- **`stabilityCheck: 'once' | 'always' | 'never'`** on `useSmartSelector` (default **`'never'`**, opt-in, dev-only): calls the selector a second time with the same state and warns when the results are not equal (react-redux `stabilityCheck` parity). New type `StabilityCheckMode`.
+- **`resetLensMetrics(store)`**: zeroes `totalDispatches`, `noopDispatches` and `sliceDirtyCounts` without touching slice versions.
+- **`createEntityLens.withTypes<RootState>()(sliceKey, options?)`** infers the entity type from `RootState[sliceKey]`. New types `EntityOfSlice`, `CreateEntityLens`, `CreateEntityLensWithTypes`.
+- Dev warnings and errors now name the selector (when it has a name) and link to the new [Troubleshooting](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md#troubleshooting) section.
+- TSDoc with `@example` on every runtime export (what editors and coding agents read in `dist/index.d.ts`).
+
+### Docs & Demo
+- **`dispatchTransition` docs corrected:** it does not make Redux-driven renders non-urgent. React renders `useSyncExternalStore` updates (`useSelector`, `useSmartSelector`) as blocking even inside `startTransition`; only `useState`/`useReducer` updates in the callback become transition updates. Runtime behaviour is unchanged.
+- The GUIDE benchmark table is replaced with deterministic counts from `benchmark-counts.test.tsx` (52 components, 10 keystrokes: 520 vs 10 selector executions, 10 renders in both cases). `examples/rtk-app` performance notes are rewritten with these reproducible numbers; the stale `test-performance.js` (it drove UI that no longer exists) is removed and the Vite-template README is replaced.
+- New GUIDE sections: server rendering & `serverState`, frame-batched token streaming, Troubleshooting, Known limitations. Documented the `createProxySelector` identity caveat (`indexOf`/`includes`/`===` against outside references), unbounded primitive branches in `createSmartSelector({ memoize: 'weakmap' })`, and `Infinity`/`NaN` fallbacks for `maxSize`/`cacheSize`.
+- README comparison now includes react-redux `useSelector` and `react-tracked`, plus a "when not to use" note. `llms.txt` gains a correct-vs-incorrect usage table; npm vs repository naming is stated in llms.txt, AGENTS.md and the skill.
+- `CONTRIBUTING.md` rewritten for the pnpm workspace; `SECURITY.md` updated (read-only traps throw, lazy shadows, weakmap bounds).
+- Demo: new "Toggle `rows.status`" button showing that `selectAll`/`selectMany` keep their arrays when a non-entity field changes; version strings bumped to 1.6.0.
+
+### Tooling & CI
+- `engines.node` stays `>=18` and is now verified: the `node-18-dist` job smoke-tests the built package on Node 18 (`lib/scripts/smoke-dist.mjs`, no test runner needed; vitest 4 itself requires Node 20+). The test suite runs on Node 20, 22 and 24.
+- New `peers-min` job: installs the packed tarball with the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8), type-checks a consumer file without `skipLibCheck` and runs the smoke test on Node 22 and 18.
+- New informational `next-peers-canary` job (`continue-on-error`) for `react-redux@next` / `@reduxjs/toolkit@next` (ESM-only).
+- Test files are now type-checked (`typecheck:test`; fixed one hidden type error). CI also runs `publint --strict`, `@arethetypeswrong/cli` (the `.txt` subpaths excluded), a docs-sync drift check and a 9 KiB gzip bundle budget. ESM bundle: 7,435 → 8,037 bytes gzip.
+
 ## [1.5.0] - 2026-12-21
 
 ### Fixes

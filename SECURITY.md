@@ -4,9 +4,9 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `1.5.x` | Yes       |
-| `1.4.x` | Security fixes only |
-| `< 1.4` | No        |
+| `1.6.x` | Yes       |
+| `1.5.x` | Security fixes only |
+| `< 1.5` | No        |
 
 ## Reporting a Vulnerability
 
@@ -20,7 +20,7 @@ Please include a minimal reproduction, affected version, and impact summary. Do 
 ## Security Model & Guarantees
 
 - **Zero runtime dependencies:** Reduces supply-chain attack surface to zero third-party runtime packages.
-- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known dev-dependency vulnerabilities as of 1.5.0.
+- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known vulnerabilities as of 1.6.0. CI checks the package with `publint` and `@arethetypeswrong/cli`, smoke-tests the built package on Node 18, and tests the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8).
 - **No network, filesystem, eval, or dynamic code execution:** Pure in-memory selector caching and React/Redux state tracking.
 - **Prototype pollution defenses:**
   - `createEntityLens` uses `Object.prototype.hasOwnProperty.call` on both slice lookup and entity ID lookup, preventing phantom hits for `toString`, `constructor`, or `__proto__`.
@@ -30,9 +30,9 @@ Please include a minimal reproduction, affected version, and impact summary. Do 
 - **Defensive snapshots & immutability:**
   - `getLensMetrics(store)` returns fresh defensive copies of `sliceDirtyCounts` and `lastDirty`.
   - `createEntityLens` freezes shared empty singletons (`EMPTY_IDS`, `EMPTY_ENTITIES_MAP`).
-  - `createProxySelector` exposes read-only Proxies (`set`, `deleteProperty`, and `defineProperty` traps return `false`) and unwraps returned proxies.
+  - `createProxySelector` exposes read-only Proxies (`set`, `deleteProperty` and `defineProperty` traps throw a descriptive `TypeError`) and unwraps returned proxies. Frozen/sealed objects are wrapped with empty, lazily filled shadow targets, so state is never copied wholesale or mutated.
 - **Bounded memory & GC hygiene:**
   - `LRU`, `createSmartSelector` (`'lru'`), `createEntityLens`, and `createProxySelector` (`'lru'`) enforce bounded capacities.
-  - `'weakmap'` modes use `WeakMap` references so discarded state objects can be garbage collected.
+  - `'weakmap'` modes use `WeakMap` references so discarded state objects can be garbage collected. In `createSmartSelector({ memoize: 'weakmap' })`, branches for primitive-only arguments (or a custom `key` returning primitives) are kept in a `Map` that is not size-bounded; use `'lru'` for unbounded primitive key spaces.
   - Unique Symbols use `WeakMap` on ES2023+ runtimes and fall back to per-selector Maps cleared by `clearCache()` on legacy ES2020 runtimes.
 - **Dev logging caveat:** `LensProvider` `dev={{ log: true }}` is opt-in and logs dirty slice **keys** (never slice values) via `console.log`. Keep it disabled in production builds.

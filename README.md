@@ -6,28 +6,34 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue)](https://www.typescriptlang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](https://github.com/ytahirkose/redux-lens-cache/blob/main/LICENSE)
 
-Fine-grained, slice-aware Redux & Redux Toolkit selector with `createProxySelector`, WeakMap/LRU `createSmartSelector`, `createEntityLens`, `getLensMetrics`, and React 18/19 `useSyncExternalStore` support. Zero runtime dependencies.
+Fine-grained, slice-aware Redux & Redux Toolkit selector with `createProxySelector`, WeakMap/LRU `createSmartSelector`, `createEntityLens`, `getLensMetrics`, and React 18/19 `useSyncExternalStore` support (SSR + `serverState`). Zero runtime dependencies. npm package `react-lens-cache`; repository `redux-lens-cache`.
 
 **[Live Demo →](https://ytahirkose.github.io/redux-lens-cache/)** · **[Full Guide →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md)** · **[llms.txt →](https://github.com/ytahirkose/redux-lens-cache/blob/main/llms.txt)** · **[Changelog →](https://github.com/ytahirkose/redux-lens-cache/blob/main/CHANGELOG.md)**
 
 ## Why?
 
-Standard `useSelector` re-runs selectors on **every** dispatch, even for unrelated slices. `react-lens-cache` tracks per-slice versions synchronously during reduction so unrelated selectors skip recomputation and re-renders completely — and `createProxySelector` goes a step further by tracking accessed **nested** properties, perfect for high-frequency AI streaming UIs.
+Standard `useSelector` re-runs **every** mounted selector on **every** dispatch, even for unrelated slices (it then skips the re-render if the result is unchanged). `react-lens-cache` tracks per-slice versions synchronously during reduction, so selectors for unrelated slices do not run at all — and `createProxySelector` goes a step further by tracking accessed **nested** properties, useful for high-frequency AI streaming UIs. In the [deterministic benchmark](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md#benchmark-what-is-actually-saved) (52 components, 10 keystrokes), selector executions drop from 520 to 10; renders are 10 in both cases.
 
-## Comparison vs `reselect` v5 & `proxy-memoize`
+## Comparison
 
-| Feature | `reselect` v5 | `proxy-memoize` | `react-lens-cache` |
-| --- | :---: | :---: | :---: |
-| Redux slice-version enhancer & hook | — | — | Yes (`applyLensEnhancer` + `useSmartSelector`) |
-| Deep Proxy property tracking | — | Yes | Yes (`createProxySelector`) |
-| Frozen/Immer state safe Proxy tracking | N/A | Yes | Yes (shadow-copy + Proxy invariants) |
-| WeakMap GC-friendly memoization | Yes (`weakMapMemoize`) | WeakMap | Yes (`memoize: 'weakmap'` on both) |
-| Bounded LRU + TTL + `onEvict` reasons | LRU size only | `size` | Yes (`createSmartSelector`) |
-| Normalized RTK entity lens (`WeakMap` + LRU) | — | — | Yes (`createEntityLens`) |
-| Dispatch / dirty-slice telemetry | — | — | Yes (`getLensMetrics`) |
-| Dev-mode misuse warnings | `inputStabilityCheck`, `identityFunctionCheck` | — | `sliceCheck` (wrong `slice` hints), read-only state errors |
-| `"use client";` RSC bundle directive | N/A | — | Yes (byte 0, ESM & CJS) |
-| Runtime dependencies | 0 | 1 (`proxy-compare`) | **0** |
+| Feature | react-redux `useSelector` | `reselect` v5 | `proxy-memoize` | `react-tracked` | `react-lens-cache` |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Skips selectors of unrelated slices | — (all run per dispatch) | — | — | — | Yes (`applyLensEnhancer` + `useSmartSelector`) |
+| Deep Proxy property tracking | — | — | Yes | Yes (render-time) | Yes (`createProxySelector`) |
+| Frozen/Immer state without copying | N/A | N/A | Copies frozen objects (`proxy-compare`) | Copies frozen objects (`proxy-compare`) | Yes (lazy shadow targets) |
+| WeakMap GC-friendly memoization | — | Yes (`weakMapMemoize`) | WeakMap | — | Yes (`memoize: 'weakmap'`) |
+| Bounded LRU + TTL + `onEvict` reasons | — | LRU size only | `size` | — | Yes (`createSmartSelector`) |
+| Normalized entity selectors | RTK `getSelectors` | — | — | — | Yes (`createEntityLens`, stable across non-entity fields) |
+| Dispatch / dirty-slice telemetry | — | — | — | — | Yes (`getLensMetrics`, `resetLensMetrics`) |
+| Dev-mode misuse warnings | `stabilityCheck`, `identityFunctionCheck` | `inputStabilityCheck`, `identityFunctionCheck` | — | — | `sliceCheck`, opt-in `stabilityCheck`, read-only state errors |
+| SSR `<Provider serverState>` | Yes | N/A | N/A | — | Yes |
+| `"use client";` RSC bundle directive | `react-server` export instead | N/A | — | — | Yes (byte 0, ESM & CJS) |
+| Runtime dependencies | 0 | 0 | 1 (`proxy-compare`) | 2 (`proxy-compare`, `use-context-selector`) | **0** |
+
+_Sources: package sources and npm registry metadata (react-redux 9.3, reselect 5.4, proxy-memoize 3.0, react-tracked 2.0), December 2026._
+
+When **not** to use it: small apps where `useSelector` cost is negligible; state that does not live in
+Redux (e.g. an AI SDK `useChat` hook's local state); apps that mutate Redux state in place.
 
 ## AI Chat Streaming in One Paragraph
 
@@ -60,6 +66,8 @@ export const store = configureStore({
 export type RootState = ReturnType<typeof store.getState>;
 export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
 // or: useSmartSelector.withTypes<RootState>()
+// Dev-only, opt-in: warn when a selector returns a new object on every call
+// useAppSmartSelector(selectX, { stabilityCheck: 'once' })
 
 // Only recomputes when `user` slice changes (or omit `slice` for automatic tracking)
 function UserBadge() {
@@ -82,11 +90,12 @@ const selectItem = createSmartSelector(
   { memoize: 'weakmap' }
 );
 
-// O(1) WeakMap+LRU cached selectors for RTK createEntityAdapter slices
-const ordersLens = createEntityLens<RootState, Order, 'orders'>('orders');
+// Entity selectors for RTK createEntityAdapter slices (entity type inferred from RootState).
+// Results stay referentially stable when other slices or non-entity fields (`status`) change.
+const ordersLens = createEntityLens.withTypes<RootState>()('orders');
 const pinned = ordersLens.selectMany(['ord-1', 'ord-2'])(store.getState());
 
-// Defensive dispatch telemetry snapshot
+// Defensive dispatch telemetry snapshot (resetLensMetrics(store) starts a new measurement)
 const metrics = getLensMetrics(store);
 // { version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }
 ```
@@ -96,14 +105,14 @@ const metrics = getLensMetrics(store);
 | Export | Purpose |
 |--------|---------|
 | `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer` | Store enhancer tracking synchronous per-slice version diffs (`paths` whitelist; other keys share `__other__`) |
-| `getLensMetrics(store)` | Defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (safe on stores without enhancer) |
-| `createProxySelector(selector, opts?)` | Read-only Proxy selector tracking nested accessed properties (`maxSize`, `memoize: 'lru' \| 'weakmap'`, `equalityFn`, `.clearCache()`, `.getStats()`) |
-| `createEntityLens(sliceKey, opts?)` | Normalized entity adapter selectors (`selectById`, `selectIds`, `selectTotal`, `selectMany`, `selectAll`, `selectEntities`, `selectWhere`) |
-| `useSmartSelector(selector, opts?)` | Slice-versioned React hook (`slice`, `shallow`, `equalityFn`, `context`) with dynamic conditional slice tracking and a dev-only `sliceCheck` that warns about wrong `slice` hints |
+| `getLensMetrics(store)` / `resetLensMetrics(store)` | Defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (safe on stores without enhancer) / zero the counters |
+| `createProxySelector(selector, opts?)` | Read-only Proxy selector tracking nested accessed properties; frozen state is wrapped lazily (`maxSize`, `memoize: 'lru' \| 'weakmap'`, `equalityFn`, `.clearCache()`, `.getStats()`) |
+| `createEntityLens(sliceKey, opts?)` / `createEntityLens.withTypes<RootState>()(sliceKey, opts?)` | Normalized entity adapter selectors memoized on `ids`/`entities` (`selectById`, `selectIds`, `selectTotal`, `selectMany`, `selectAll`, `selectEntities`, `selectWhere`) |
+| `useSmartSelector(selector, opts?)` | Slice-versioned React hook (`slice`, `shallow`, `equalityFn`, `context`, `sliceCheck`, opt-in `stabilityCheck`) with dynamic conditional slice tracking; honours `<Provider serverState>` for SSR/hydration |
 | `useSmartSelector.withTypes<RootState>()` / `createTypedSmartSelectorHook<RootState>()` | Pre-typed hook; `slice` is type-checked against `RootState` keys |
 | `createSmartSelector(projector, opts?)` | Memoized selector (`memoize: 'lru' \| 'weakmap'`, `cacheSize`, `ttl`, `onEvict(key, value, reason)`) with `.has()`, `.invalidate()`, `.getStats()`, `.cacheSize`, `.clearCache()` |
 | `LensProvider` / `useLensConfig` | Optional provider; `dev={{ log: true }}` logs dirty slices (`logLastDirty`) after every state-changing dispatch |
-| `dispatchTransition(dispatch, work)` | Runs `work` (callback receiving `dispatch`, an action, or an action array) inside React `startTransition` |
+| `dispatchTransition(dispatch, work)` | Runs `work` (callback receiving `dispatch`, an action, or an action array) inside React `startTransition`. Store-driven renders stay blocking ([why](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md#concurrent-transitions-dispatchtransition)) |
 | `shallowEqual` / `diffTopLevel` / `LRU` / `logLastDirty` | Core equality, diffing, LRU, and debug utilities |
 
 ## AI Agent & Trust Files
@@ -117,6 +126,7 @@ const metrics = getLensMetrics(store);
 
 - **[Full Guide, RTK Entity & RTK Query Recipes →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md)**
 - **[Interactive Live Demo & 5,000-Row Benchmark →](https://ytahirkose.github.io/redux-lens-cache/)**
+- **[Troubleshooting (dev warnings explained) →](https://github.com/ytahirkose/redux-lens-cache/blob/main/docs/GUIDE.md#troubleshooting)**
 - **[Report Issues →](https://github.com/ytahirkose/redux-lens-cache/issues)**
 
 ## License

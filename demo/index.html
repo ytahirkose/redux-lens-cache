@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>react-lens-cache v1.5.0 — Interactive Redux Slice, Entity Lens &amp; LRU Playground</title>
+  <title>react-lens-cache v1.6.0 — Interactive Redux Slice, Entity Lens &amp; LRU Playground</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -349,7 +349,7 @@
   <div class="container">
     <header>
       <div>
-        <h1>react-lens-cache v1.5.0</h1>
+        <h1>react-lens-cache v1.6.0</h1>
         <p class="subtitle">Side-by-side Redux selector recomputation benchmark, <code>createEntityLens</code> 5,000-row stress test &amp; interactive <code>createSmartSelector</code> LRU Inspector</p>
       </div>
       <div class="badges">
@@ -459,6 +459,7 @@
         <button id="btn-entity-bench" class="primary">Run 5,000-Row Unrelated State Burst (50 dispatches)</button>
         <span class="pill">Store Entities: <strong>5,000 rows</strong></span>
         <span class="pill">Unrelated Dispatches: <strong>50</strong></span>
+        <button id="btn-entity-status">Toggle <code>rows.status</code> (non-entity field)</button>
       </div>
 
       <div class="bench-compare">
@@ -538,8 +539,8 @@
         { label: './dist/index.js', path: './dist/index.js' },
         { label: '../lib/dist/index.js', path: '../lib/dist/index.js' },
         {
-          label: 'esm.sh/react-lens-cache@1.5.0',
-          path: 'https://esm.sh/react-lens-cache@1.5.0?external=react,react-dom,react-redux,redux'
+          label: 'esm.sh/react-lens-cache@1.6.0',
+          path: 'https://esm.sh/react-lens-cache@1.6.0?external=react,react-dom,react-redux,redux'
         }
       ];
 
@@ -1135,6 +1136,10 @@
         if (action.type === 'UNRELATED_TICK') {
           return { ...state, telemetry: { tick: state.telemetry.tick + 1 } };
         }
+        if (action.type === 'TOGGLE_STATUS') {
+          // Changes a non-entity field of the entity slice: ids/entities keep their references.
+          return { ...state, rows: { ...state.rows, status: state.rows.status === 'loading' ? 'idle' : 'loading' } };
+        }
         return state;
       }
 
@@ -1283,6 +1288,30 @@
           `[${new Date().toLocaleTimeString()}] Naive: ${naiveMs.toFixed(2)}ms (${naiveWasted.toLocaleString()} wasted runs) vs react-lens-cache: ${lensMs.toFixed(2)}ms (${lensWasted} wasted runs) → ${speedup.toFixed(1)}× faster · selectMany ref stable=${refStable} · checksum=${naiveChecksum === lensChecksum}`;
         benchLog.prepend(line);
       });
+      // 1.6: entity-lens results are memoized on ids/entities, not on the slice object.
+      document.getElementById('btn-entity-status').addEventListener('click', () => {
+        const benchLog = document.getElementById('bench-log');
+        const line = document.createElement('div');
+        line.className = 'log-line';
+        if (typeof rowsLens.selectAll !== 'function') {
+          line.textContent = 'selectAll needs the live react-lens-cache build (fallback lens loaded).';
+          benchLog.prepend(line);
+          return;
+        }
+        const selectPair = rowsLens.selectMany(['row-0', 'row-1']);
+        const before = benchStore.getState();
+        const allBefore = rowsLens.selectAll(before);
+        const pairBefore = selectPair(before);
+        benchStore.dispatch({ type: 'TOGGLE_STATUS' });
+        const after = benchStore.getState();
+        const allStable = rowsLens.selectAll(after) === allBefore;
+        const pairStable = selectPair(after) === pairBefore;
+        line.textContent =
+          `[${new Date().toLocaleTimeString()}] rows.status → '${after.rows.status}' (new slice object: ${after.rows !== before.rows}) · ` +
+          `selectAll(5,000 rows) same array: ${allStable} · selectMany(['row-0','row-1']) same array: ${pairStable}`;
+        benchLog.prepend(line);
+      });
+
       // ---- AI chat token streaming demo (createProxySelector) ----
       (() => {
         const streamBtn = document.getElementById('btn-stream');

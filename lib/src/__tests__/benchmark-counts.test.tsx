@@ -1,7 +1,7 @@
 /**
  * Deterministic work counts used by docs/GUIDE.md ("Benchmark: what is actually saved") and
  * examples/rtk-app/performance-test-results.md. Counts (not timings), so they are reproducible
- * on any machine: `pnpm test -- benchmark-counts`.
+ * on any machine: `pnpm --filter react-lens-cache exec vitest --run benchmark-counts`.
  */
 import React from 'react';
 import { describe, it, expect } from 'vitest';

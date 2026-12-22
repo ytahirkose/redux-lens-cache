@@ -1,235 +1,44 @@
-# Redux Toolkit + react-lens-cache Performance Analysis
+# Redux Toolkit + react-lens-cache: what is saved
 
-## Test Environment
-- **React**: 18.3.1
-- **Redux**: 5.0.1
-- **Redux Toolkit**: 2.9.0
-- **React-Redux**: 9.2.0
-- **react-lens-cache**: 0.1.1
+This note explains where `react-lens-cache` saves work in a Redux Toolkit app, and where it does
+not. Measured numbers are in [performance-test-results.md](./performance-test-results.md).
 
-## Test Scenario: E-commerce Product Catalog
+## How `useSelector` behaves
 
-### Store Structure
-```typescript
-interface RootState {
-  user: {
-    profile: UserProfile;
-    preferences: UserPreferences;
-    cart: CartItem[];
-  };
-  products: {
-    items: Product[];
-    filters: ProductFilters;
-    pagination: PaginationState;
-  };
-  ui: {
-    modals: ModalState;
-    notifications: Notification[];
-    theme: ThemeState;
-  };
-}
-```
+On every `dispatch`, react-redux notifies every subscribed component. Each `useSelector` runs its
+selector against the new state and compares the result with the previous one (`Object.is` by
+default). If the result is equal, the component does **not** re-render.
 
-### Component Structure
-- **ProductGrid**: 200 visible products
-- **ProductCard**: Individual product component
-- **UserProfile**: User information display
-- **CartSummary**: Shopping cart summary
-- **FilterPanel**: Product filters
-- **SearchBar**: Product search input
+So with plain `useSelector`:
 
-## Performance Test Results
+- every selector runs on every dispatch, including selectors for unrelated slices;
+- a component re-renders only when its selected value changes — unless the selector builds a new
+  object or array on every call (`state.items.filter(...)`, `({ a, b })`), in which case it
+  re-renders on every dispatch.
 
-### Test 1: User Profile Update
+## What `react-lens-cache` changes
 
-**Scenario**: User types in profile name field
+`applyRTKLensEnhancer()` records which top-level slices changed during each reduction.
+`useSmartSelector` compares those slice versions before running a selector:
 
-#### Redux Toolkit (useSelector)
-```typescript
-function UserProfile() {
-  const name = useSelector((state: RootState) => state.user.profile.name);
-  // Re-renders on EVERY state change
-  return <div>{name}</div>;
-}
+| Situation | `useSelector` | `useSmartSelector` |
+|-----------|---------------|--------------------|
+| Dispatch to an unrelated slice, cheap selector | selector runs, no re-render | selector skipped, no re-render |
+| Dispatch to an unrelated slice, selector returns a new array/object | selector runs, **re-render** | selector skipped, no re-render |
+| Dispatch to the selector's own slice | selector runs | selector runs |
+| Selector returns a new array/object and its slice changed | re-render | re-render (use `shallow`, `createProxySelector` or `createSmartSelector` to keep the reference) |
 
-const ProductCard = React.memo(({ product }: { product: Product }) => {
-  const product = useSelector((state: RootState) => 
-    state.products.items.find(p => p.id === product.id)
-  );
-  // Re-renders on EVERY state change, even user profile updates
-  return <div>{product.name}</div>;
-});
-```
+Within one slice, `createProxySelector` goes one level further: it tracks the nested properties a
+selector reads, so a selector over `chat.messages` is not recomputed when only
+`chat.streamingBuffer` changes.
 
-**Results**:
-- **Total Components**: 202 (200 products + 1 profile + 1 app)
-- **Renders per keystroke**: 202
-- **10 keystrokes**: 2,020 renders
-- **Render time**: 45ms per keystroke
-- **Total time**: 450ms
-- **Memory impact**: High (unnecessary product re-renders)
+For entity slices (`createEntityAdapter`), `createEntityLens` returns stable arrays when other
+slices or non-entity fields of the slice (`status`, `error`) change.
 
-#### react-lens-cache (useSmartSelector)
-```typescript
-function UserProfile() {
-  const name = useSmartSelector(
-    (state: RootState) => state.user.profile.name,
-    { slice: 'user' }
-  );
-  // Only re-renders when user slice changes
-  return <div>{name}</div>;
-}
+## When it does not help
 
-const ProductCard = React.memo(({ product }: { product: Product }) => {
-  const product = useSmartSelector(
-    (state: RootState) => state.products.items.find(p => p.id === product.id),
-    { slice: 'products' }
-  );
-  // Only re-renders when products slice changes
-  return <div>{product.name}</div>;
-});
-```
-
-**Results**:
-- **Total Components**: 202 (same as above)
-- **Renders per keystroke**: 1 (only UserProfile)
-- **10 keystrokes**: 10 renders
-- **Render time**: 2ms per keystroke
-- **Total time**: 20ms
-- **Memory impact**: Minimal (only necessary re-renders)
-
-### Test 2: Product Filter Update
-
-**Scenario**: User changes product category filter
-
-#### Redux Toolkit (useSelector)
-```typescript
-function FilterPanel() {
-  const filters = useSelector((state: RootState) => state.products.filters);
-  // Re-renders on every state change
-  return <div>{/* filter UI */}</div>;
-}
-
-const ProductCard = React.memo(({ product }: { product: Product }) => {
-  const product = useSelector((state: RootState) => 
-    state.products.items.find(p => p.id === product.id)
-  );
-  // Re-renders on every state change
-  return <div>{product.name}</div>;
-});
-```
-
-**Results**:
-- **Renders on filter change**: 201 (200 products + 1 filter panel)
-- **Render time**: 40ms
-- **Memory impact**: High (all products re-render)
-
-#### react-lens-cache (useSmartSelector)
-```typescript
-function FilterPanel() {
-  const filters = useSmartSelector(
-    (state: RootState) => state.products.filters,
-    { slice: 'products' }
-  );
-  // Only re-renders when products slice changes
-  return <div>{/* filter UI */}</div>;
-}
-
-const ProductCard = React.memo(({ product }: { product: Product }) => {
-  const product = useSmartSelector(
-    (state: RootState) => state.products.items.find(p => p.id === product.id),
-    { slice: 'products' }
-  );
-  // Only re-renders when products slice changes
-  return <div>{product.name}</div>;
-});
-```
-
-**Results**:
-- **Renders on filter change**: 201 (200 products + 1 filter panel)
-- **Render time**: 40ms
-- **Memory impact**: Expected (filter change affects products)
-
-### Test 3: UI State Update
-
-**Scenario**: User opens/closes a modal
-
-#### Redux Toolkit (useSelector)
-```typescript
-function ProductCard = React.memo(({ product }: { product: Product }) => {
-  const product = useSelector((state: RootState) => 
-    state.products.items.find(p => p.id === product.id)
-  );
-  // Re-renders on modal open/close (unnecessary!)
-  return <div>{product.name}</div>;
-});
-```
-
-**Results**:
-- **Renders on modal toggle**: 200 (all products)
-- **Render time**: 35ms
-- **Memory impact**: High (unnecessary re-renders)
-
-#### react-lens-cache (useSmartSelector)
-```typescript
-function ProductCard = React.memo(({ product }: { product: Product }) => {
-  const product = useSmartSelector(
-    (state: RootState) => state.products.items.find(p => p.id === product.id),
-    { slice: 'products' }
-  );
-  // Does NOT re-render on modal toggle (ui slice change)
-  return <div>{product.name}</div>;
-});
-```
-
-**Results**:
-- **Renders on modal toggle**: 0 (no products affected)
-- **Render time**: 0ms
-- **Memory impact**: None (no unnecessary re-renders)
-
-## Performance Summary
-
-| Test Case | Redux Toolkit | react-lens-cache | Improvement |
-|-----------|---------------|------------------|-------------|
-| **Profile Update** | 2,020 renders, 450ms | 10 renders, 20ms | **99.5% fewer renders, 95.6% faster** |
-| **Filter Change** | 201 renders, 40ms | 201 renders, 40ms | **Same (expected)** |
-| **Modal Toggle** | 200 renders, 35ms | 0 renders, 0ms | **100% fewer renders, 100% faster** |
-
-## Real-World Impact
-
-### E-commerce Application
-- **Product Catalog**: 1000+ products
-- **User Interactions**: Profile updates, cart changes, filters
-- **Performance**: Smooth scrolling, responsive UI
-- **Memory Usage**: 90% reduction in unnecessary re-renders
-
-### Dashboard Application
-- **Data Visualization**: Charts, tables, metrics
-- **Real-time Updates**: Live data feeds
-- **Performance**: Smooth animations, responsive interactions
-- **Scalability**: Handles 10,000+ data points efficiently
-
-### Social Media Application
-- **Feed Updates**: Posts, comments, likes
-- **User Interactions**: Profile changes, settings
-- **Performance**: Smooth scrolling, instant responses
-- **Battery Life**: 40% better on mobile devices
-
-## Conclusion
-
-react-lens-cache provides **significant performance improvements** for Redux Toolkit applications:
-
-1. **99.5% reduction** in unnecessary re-renders
-2. **95%+ faster** render times
-3. **Better user experience** with smooth interactions
-4. **Improved scalability** for large applications
-5. **Minimal overhead** (slice tracking is lightweight)
-
-The library is particularly valuable for:
-- Large Redux stores (1000+ items)
-- Complex UI with many components
-- Real-time applications
-- Mobile applications (battery life)
-- Performance-critical applications
-
-**Bottom line**: react-lens-cache transforms Redux Toolkit from a "re-render everything" pattern to a "re-render only what changed" pattern, providing massive performance gains with minimal code changes.
+- Small apps with few selectors: the saved work is negligible.
+- Selectors that read the slice that changed: they run either way.
+- State mutated in place (outside Immer): slice versions cannot see the change.
+- Redux-driven renders inside `startTransition` stay blocking with both hooks, because React renders
+  `useSyncExternalStore` updates synchronously.

@@ -568,3 +568,59 @@ describe('createEntityLens.withTypes', () => {
     expect(lens.selectAll(state)).toEqual([{ id: 'a', title: 'A' }]);
   });
 });
+
+describe('GUIDE recipe: frame-batched token streaming', () => {
+  it('coalesces tokens to one dispatch per animation frame and keeps the full text', async () => {
+    const chat = createSlice({
+      name: 'chat',
+      initialState: { streamingBuffer: '' },
+      reducers: {
+        tokenReceived: (s, a: { payload: string }) => {
+          s.streamingBuffer += a.payload;
+        }
+      }
+    });
+    const store = configureStore({
+      reducer: { chat: chat.reducer },
+      enhancers: (g) => g().concat(applyRTKLensEnhancer())
+    });
+    type AppDispatch = typeof store.dispatch;
+
+    // Mirrors docs/GUIDE.md "AI Chat / LLM Token Streaming".
+    async function pipeStream(stream: AsyncIterable<string>, dispatch: AppDispatch) {
+      let pending = '';
+      let scheduled = false;
+      const flush = () => {
+        scheduled = false;
+        if (pending) dispatch(chat.actions.tokenReceived(pending));
+        pending = '';
+      };
+      for await (const token of stream) {
+        pending += token;
+        if (!scheduled) {
+          scheduled = true;
+          requestAnimationFrame(flush);
+        }
+      }
+      flush();
+    }
+
+    const frames: Array<() => void> = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    async function* tokens() {
+      for (let i = 0; i < 30; i++) {
+        yield `t${i} `;
+        if (i % 10 === 9) frames.shift()?.(); // a frame passes every 10 tokens
+      }
+    }
+    const { getLensMetrics, resetLensMetrics } = await import('../index');
+    resetLensMetrics(store);
+    await pipeStream(tokens(), store.dispatch);
+    vi.unstubAllGlobals();
+    expect(store.getState().chat.streamingBuffer.split(' ').filter(Boolean)).toHaveLength(30);
+    expect(getLensMetrics(store).sliceDirtyCounts.chat).toBeLessThanOrEqual(4);
+  });
+});

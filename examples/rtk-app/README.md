@@ -1,69 +1,34 @@
-# React + TypeScript + Vite
+# rtk-app — react-lens-cache example
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A minimal Vite + React 19 + Redux Toolkit app that uses [`react-lens-cache`](../../README.md)
+from the workspace (`"react-lens-cache": "workspace:^"`).
 
-Currently, two official plugins are available:
+What it shows (`src/App.tsx`, `src/store.ts`):
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- `applyRTKLensEnhancer()` added to `configureStore` enhancers;
+- a typed hook from `useSmartSelector.withTypes<RootState>()`, with `slice` hints checked against
+  `RootState` keys at compile time;
+- `<LensProvider dev={{ log: true }}>`, which logs the dirty top-level slices (`user`, `products`,
+  `ui`) after every state-changing dispatch. Open the browser console and type in the name field:
+  only `user` is reported, and only the `UserProfile` selectors run.
 
-## Expanding the ESLint configuration
+The root reducer is a single `createSlice` that owns `{ user, products, ui }`. Immer's structural
+sharing keeps untouched top-level keys referentially stable, so per-slice versions work the same as
+with `combineReducers`.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Run
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+From the repository root:
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+pnpm install --frozen-lockfile
+pnpm build          # builds lib/ (the example imports the built package)
+pnpm example        # Vite dev server
+pnpm --filter rtk-app build   # production build (also run in CI)
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## Performance
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+See [performance-test-results.md](./performance-test-results.md) for reproducible numbers and
+[redux-toolkit-performance-analysis.md](./redux-toolkit-performance-analysis.md) for what is (and
+is not) saved compared with `useSelector`.

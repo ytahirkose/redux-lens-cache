@@ -6,8 +6,8 @@ Thank you for your interest in contributing to react-lens-cache! This document p
 
 ### Prerequisites
 
-- Node.js 18+ 
-- npm, yarn, or pnpm
+- Node.js 20+ for development (vitest 4 needs Node 20). The published package itself supports Node 18+, which CI verifies with a smoke test of the built package.
+- pnpm 10 (the repository is a pnpm workspace with a committed `pnpm-lock.yaml`)
 - Git
 
 ### Development Setup
@@ -18,29 +18,24 @@ Thank you for your interest in contributing to react-lens-cache! This document p
    cd redux-lens-cache
    ```
 
-2. **Install dependencies**
+2. **Install dependencies** (from the repository root)
    ```bash
-   npm install
-   # or
-   yarn install
-   # or
-   pnpm install
+   pnpm install --frozen-lockfile
    ```
 
-3. **Start development**
+3. **Check everything** (the same steps CI runs)
    ```bash
-   npm run dev
+   pnpm typecheck
+   pnpm --filter react-lens-cache typecheck:test
+   pnpm lint
+   pnpm test
+   pnpm build
+   pnpm --filter react-lens-cache smoke
    ```
 
-4. **Run tests**
-   ```bash
-   npm run test
-   ```
+4. **Docs:** edit `README.md`, `CHANGELOG.md`, `llms.txt`, `AGENTS.md`, `SECURITY.md`, `skills/react-lens-cache/SKILL.md` and `docs/GUIDE.md` at the repository root, then run `pnpm docs:sync` (mirrors them into `lib/` and regenerates `llms-full.txt`; CI fails if the mirror is stale).
 
-5. **Build the library**
-   ```bash
-   npm run build
-   ```
+5. **Example app:** `pnpm example` (Vite dev server for `examples/rtk-app`).
 
 ## 📝 How to Contribute
 
@@ -71,9 +66,10 @@ Thank you for your interest in contributing to react-lens-cache! This document p
 
 3. **Test your changes**
    ```bash
-   npm run test
-   npm run build
+   pnpm test
+   pnpm build
    ```
+   Every bug fix needs a regression test that fails before the fix (see `AGENTS.md`).
 
 4. **Commit your changes**
    ```bash
@@ -99,7 +95,7 @@ Thank you for your interest in contributing to react-lens-cache! This document p
 - Write tests for new features
 - Ensure all tests pass
 - Test both positive and negative cases
-- Include performance tests for optimization features
+- Include performance tests for optimization features. Prefer deterministic counts (selector runs, renders, operations) over timings, as in `lib/src/__tests__/benchmark-counts.test.tsx`
 
 ### Documentation
 
@@ -113,17 +109,22 @@ Thank you for your interest in contributing to react-lens-cache! This document p
 ```
 redux-lens-cache/
 ├── lib/                    # Main library code
+│   ├── scripts/           # dist smoke test, consumer type-check (not published)
 │   ├── src/
-│   │   ├── core/          # Core utilities
+│   │   ├── core/          # Core utilities, createProxySelector
 │   │   ├── react/         # React hooks and components
-│   │   ├── redux/         # Redux enhancers
-│   │   └── transition/    # React 18 transition helpers
+│   │   ├── redux/         # Store enhancer, createEntityLens
+│   │   ├── devtools/      # metrics and logging
+│   │   ├── transition/    # dispatchTransition
+│   │   └── __tests__/     # Vitest + Testing Library
 │   ├── package.json
 │   └── README.md
 ├── examples/              # Example applications
 │   └── rtk-app/          # Redux Toolkit example
+├── demo/                 # GitHub Pages demo (index.html)
+├── scripts/              # docs:sync
 ├── .github/              # GitHub workflows
-└── docs/                 # Additional documentation
+└── docs/                 # GUIDE.md
 ```
 
 ## 🐛 Bug Reports
@@ -181,10 +182,10 @@ When suggesting features, please include:
 
 ## 🏷️ Release Process
 
-1. **Update version in package.json**
-2. **Update CHANGELOG.md**
+1. **Update `version` in both `package.json` and `lib/package.json`** (plus `llms.txt`, `SECURITY.md` and the version strings in `demo/index.html`)
+2. **Update `CHANGELOG.md`**, then run `pnpm docs:sync`
 3. **Create a release tag**
-4. **Publish to NPM**
+4. **Publish to npm from `lib/`** (`prepublishOnly` runs type checks, lint, tests, build and the dist smoke test)
 
 ## 📞 Getting Help
 
