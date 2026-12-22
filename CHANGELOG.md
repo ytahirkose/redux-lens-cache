@@ -35,6 +35,7 @@
 - New `peers-min` job: installs the packed tarball with the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8), type-checks a consumer file without `skipLibCheck` and runs the smoke test on Node 22 and 18.
 - New informational `next-peers-canary` job (`continue-on-error`) for `react-redux@next` / `@reduxjs/toolkit@next` (ESM-only).
 - Test files are now type-checked (`typecheck:test`; fixed one hidden type error). CI also runs `publint --strict`, `@arethetypeswrong/cli` (the `.txt` subpaths excluded), a docs-sync drift check and a 9 KiB gzip bundle budget. ESM bundle: 7,435 → 8,037 bytes gzip.
+- Dev dependency `jsdom` 26 → 29 to clear a new high-severity `parse5` advisory (GHSA-wp8c-jm64-5g84, dev/test only; the published package has no runtime dependencies). `pnpm audit` is clean again.
 
 ## [1.5.0] - 2026-12-21
 
