@@ -185,7 +185,7 @@ describe('react-lens-cache v1.4 features and audit fixes', () => {
         tick: 0
       });
 
-      const sel = createProxySelector((s: typeof frozenState) => s.nested.upperTitle);
+      const sel = createProxySelector((s: { nested: { upperTitle: string } }) => s.nested.upperTitle);
       expect(sel(frozenState)).toBe('A');
 
       const frozenState2 = Object.freeze({

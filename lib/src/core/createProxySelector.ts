@@ -70,35 +70,22 @@ interface CacheRecord<R> {
   result: R;
 }
 
-function createShadowTarget(orig: object): object {
+/**
+ * Creates an empty, extensible stand-in target for a non-extensible (frozen/sealed/
+ * `preventExtensions`) object. Proxy invariants only constrain what a trap may report about
+ * properties that exist on the *target*; an empty shadow therefore lets the traps report the
+ * original object's keys and descriptors without copying them. Properties are defined on the
+ * shadow lazily (as configurable) only when a descriptor is requested, so wrapping a large
+ * frozen dictionary stays O(1) instead of O(keys).
+ */
+function createLazyShadow(orig: object): object {
   const proto = Object.getPrototypeOf(orig);
-  const copy = Array.isArray(orig) ? new Array(orig.length) : Object.create(proto);
-  if (Array.isArray(orig) && proto !== Array.prototype) {
-    Object.setPrototypeOf(copy, proto);
+  if (Array.isArray(orig)) {
+    const copy = new Array(orig.length);
+    if (proto !== Array.prototype) Object.setPrototypeOf(copy, proto);
+    return copy;
   }
-  const keys = Reflect.ownKeys(orig);
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    if (Array.isArray(orig) && key === 'length') continue;
-    const desc = Object.getOwnPropertyDescriptor(orig, key);
-    if (!desc) continue;
-    if ('get' in desc || 'set' in desc) {
-      Object.defineProperty(copy, key, {
-        get: desc.get,
-        set: desc.set,
-        enumerable: desc.enumerable,
-        configurable: true
-      });
-    } else {
-      Object.defineProperty(copy, key, {
-        value: desc.value,
-        writable: true,
-        enumerable: desc.enumerable,
-        configurable: true
-      });
-    }
-  }
-  return copy;
+  return Object.create(proto);
 }
 
 function readOnlyError(op: string, prop: PropertyKey): TypeError {
@@ -310,8 +297,10 @@ export function createProxySelector<S, R>(
 
       rawObjects.add(orig);
       const node: TrackNode = {};
-      const isFrozenOrSealed = Object.isFrozen(orig) || Object.isSealed(orig);
-      const shadow = isFrozenOrSealed ? createShadowTarget(orig) : orig;
+      // `isExtensible` is O(1) and, unlike `isFrozen`/`isSealed`, never enumerates keys (which
+      // would also trip the top-level tracking proxy of `useSmartSelector`).
+      const lazy = !Object.isExtensible(orig);
+      const shadow = lazy ? createLazyShadow(orig) : orig;
 
       const proxy = new Proxy(shadow as Record<PropertyKey, unknown>, {
         get(t, prop, receiver) {
@@ -343,20 +332,36 @@ export function createProxySelector<S, R>(
             if (!node.hasProps) node.hasProps = new Map<PropertyKey, boolean>();
             node.hasProps.set(prop, result);
           }
-          // Shadow copy mirrors own keys and prototype of `orig`, keeping invariants valid.
-          return t === orig ? result : Reflect.has(t, prop);
+          // The lazy shadow is extensible and only holds configurable keys (plus an array's
+          // `length`, which `orig` also has), so reporting `orig`'s answer keeps invariants valid.
+          return result;
         },
         ownKeys(t) {
-          const keys = Reflect.ownKeys(t);
+          const keys = Reflect.ownKeys(lazy ? orig : t);
           if (tracking) {
             node.ownKeys = keys.slice();
           }
           return keys;
         },
         getOwnPropertyDescriptor(t, prop) {
-          const desc = Reflect.getOwnPropertyDescriptor(t, prop);
+          const origDesc = Reflect.getOwnPropertyDescriptor(orig, prop);
+          let desc: PropertyDescriptor | undefined;
+          if (!lazy) {
+            desc = origDesc;
+          } else if (origDesc) {
+            desc = Reflect.getOwnPropertyDescriptor(t, prop);
+            if (!desc || desc.configurable) {
+              // Mirror the property onto the shadow as configurable (the shape the 1.x eager
+              // shadow copy reported), so the trap result is compatible with the target.
+              const mirrored: PropertyDescriptor =
+                'get' in origDesc || 'set' in origDesc
+                  ? { get: origDesc.get, set: origDesc.set, enumerable: origDesc.enumerable, configurable: true }
+                  : { value: origDesc.value, writable: true, enumerable: origDesc.enumerable, configurable: true };
+              Object.defineProperty(t, prop, mirrored);
+              desc = mirrored;
+            }
+          }
           if (tracking) {
-            const origDesc = Reflect.getOwnPropertyDescriptor(orig, prop);
             if (!node.descs) node.descs = new Map<PropertyKey, DescRecord>();
             node.descs.set(
               prop,

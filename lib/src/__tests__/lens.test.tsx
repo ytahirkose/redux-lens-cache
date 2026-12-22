@@ -589,7 +589,8 @@ describe('react-lens-cache', () => {
     };
     const emptyAfterUpdate = selectEmpty(state);
     expect(emptyAfterUpdate).toEqual([]);
-    expect(emptyAfterUpdate).not.toBe(empty1);
+    // 1.6: results whose items did not change keep their reference (more stable than 1.5).
+    expect(emptyAfterUpdate).toBe(empty1);
     expect(selectDupes(state).map((u) => u.name)).toEqual([
       'Ada Lovelace',
       'Ada Lovelace',

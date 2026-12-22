@@ -34,6 +34,38 @@ export interface UseSmartSelectorOptions<TSelected, TSliceKey extends string = s
   context?: React.Context<ReactReduxContextValue<any, any> | null>;
 }
 
+/** Larger plain-object results are almost always state sub-trees; they are not scanned. */
+const MAX_UNWRAP_SCAN_KEYS = 64;
+
+/**
+ * Replaces the top-level tracking proxy with the real state when it is the result itself or a
+ * direct element/own value of a plain array/object result (one level, copy-on-write).
+ * Non-extensible results (frozen Immer/RTK state, `Object.freeze`d values) are skipped in O(1):
+ * an object created by the selector to hold the proxy is extensible.
+ */
+function unwrapRootProxy<T>(result: T, proxy: object, state: unknown): T {
+  if ((result as unknown) === proxy) return state as T;
+  if (!isPlainObjectOrArray(result) || !Object.isExtensible(result)) return result;
+  if (Array.isArray(result)) {
+    if (result.indexOf(proxy) === -1) return result;
+    return result.map((v) => (v === proxy ? state : v)) as unknown as T;
+  }
+  const obj = result as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length > MAX_UNWRAP_SCAN_KEYS) return result;
+  let copy: Record<string, unknown> | undefined;
+  for (let i = 0; i < keys.length; i++) {
+    const desc = Object.getOwnPropertyDescriptor(obj, keys[i]);
+    if (!desc || !('value' in desc) || desc.value !== proxy) continue;
+    if (!copy) {
+      copy = Object.create(Object.getPrototypeOf(obj)) as Record<string, unknown>;
+      Object.defineProperties(copy, Object.getOwnPropertyDescriptors(obj));
+    }
+    Object.defineProperty(copy, keys[i], { ...desc, value: state });
+  }
+  return (copy ?? obj) as unknown as T;
+}
+
 function evaluateAndTrackSlices<S, TSelected>(
   state: S,
   selector: (s: S) => TSelected
@@ -79,8 +111,8 @@ function evaluateAndTrackSlices<S, TSelected>(
   } finally {
     tracking = false;
   }
-  // Never leak the tracking proxy to callers (e.g. `s => s`).
-  if ((result as unknown) === proxy) result = state as unknown as TSelected;
+  // Never leak the tracking proxy to callers (e.g. `s => s`, `s => [s]`, `s => ({ root: s })`).
+  result = unwrapRootProxy(result, proxy, state);
   if (wholeState) accessed.add(ROOT_KEY);
   const slices = accessed.size > 0 ? Array.from(accessed) : [ROOT_KEY];
   return { result, slices };
@@ -146,6 +178,8 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
     );
   }
   const { store } = rr;
+  // react-redux >= 8 exposes `<Provider serverState>` as `getServerState` on the context value.
+  const getServerState = (rr as { getServerState?: () => S }).getServerState;
 
   const equality: (a: TSelected, b: TSelected) => boolean = opts.shallow
     ? (defaultShallow as any)
@@ -169,7 +203,7 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
 
   // `getSnapshot` is a pure function of (store, state, slice versions, selector, slice hint):
   // its memo lives in the closure, so renders that React discards never mutate shared refs.
-  const { getSnapshot, getMemo } = React.useMemo(() => {
+  const { getSnapshot, getServerSnapshot, getMemo } = React.useMemo(() => {
     const lensStore = store as unknown as StoreWithLens<S>;
     const fixedSlices = explicitSliceKey === undefined ? undefined : explicitSlices!;
     const committed = committedRef.current;
@@ -240,13 +274,27 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
       return sel;
     };
 
-    return { getSnapshot: snapshot, getMemo: () => memo };
+    // Server/hydration snapshot: `<Provider serverState>` when given (react-redux parity),
+    // otherwise the live store state. Memoized on the server state reference.
+    let serverMemo: { state: S; sel: TSelected } | undefined;
+    const serverSnapshot = getServerState
+      ? (): TSelected => {
+          const serverState = getServerState();
+          if (serverMemo && Object.is(serverMemo.state, serverState)) return serverMemo.sel;
+          const next = selector(serverState);
+          const sel = serverMemo && equality(serverMemo.sel, next) ? serverMemo.sel : next;
+          serverMemo = { state: serverState, sel };
+          return sel;
+        }
+      : snapshot;
+
+    return { getSnapshot: snapshot, getServerSnapshot: serverSnapshot, getMemo: () => memo };
     // `explicitSlices` is intentionally represented by `explicitSliceKey` in the deps.
-  }, [store, selector, explicitSliceKey, equality, sliceCheck]);
+  }, [store, getServerState, selector, explicitSliceKey, equality, sliceCheck]);
 
   const subscribe = React.useCallback((notify: () => void) => store.subscribe(notify), [store]);
 
-  const value = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const value = React.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   React.useEffect(() => {
     const memo = getMemo();
