@@ -1,0 +1,59 @@
+name: Release
+
+# Publishes lib/ to npm when a `v*` tag is pushed, using npm trusted publishing (OIDC):
+# no long-lived NPM_TOKEN is stored in the repository, and npm attaches a provenance
+# attestation that links the tarball to this workflow run.
+# One-time setup on npmjs.com (package settings -> Trusted publishing): GitHub Actions,
+# repository ytahirkose/redux-lens-cache, workflow `release.yml`, environment `npm`.
+
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing + provenance
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup pnpm
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: 10
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24.x
+        # No `cache:` here: release builds never restore a cache another workflow could write.
+
+    - name: Check npm supports trusted publishing (>= 11.5.1)
+      run: |
+        npm --version
+        node -e "const [a,b,c]=require('child_process').execSync('npm --version').toString().trim().split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm >= 11.5.1 required for trusted publishing'); process.exit(1); }"
+
+    - name: Tag matches package version
+      env:
+        TAG: ${{ github.ref_name }}
+      run: |
+        VERSION="v$(node -p "require('./lib/package.json').version")"
+        if [ "$TAG" != "$VERSION" ]; then echo "Tag $TAG does not match lib/package.json $VERSION"; exit 1; fi
+
+    - name: Install
+      run: pnpm install --frozen-lockfile
+
+    - name: Publish (prepublishOnly runs type checks, lint, tests, build and the dist smoke test)
+      working-directory: lib
+      run: npm publish --provenance --access public

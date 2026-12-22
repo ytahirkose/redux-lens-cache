@@ -9,24 +9,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     strategy:
       matrix:
-        node-version: [20.x, 22.x, 24.x]
+        node-version: [20.x, 22.x, 24.x, 26.x]
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup pnpm
-      uses: pnpm/action-setup@v4
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         version: 10
 
     - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ matrix.node-version }}
         cache: pnpm
@@ -79,15 +86,18 @@ jobs:
     # engines.node is ">=18". The dev toolchain (vitest 4) needs Node 20+, so the package is built
     # on Node 22 and the built dist is smoke-tested on Node 18.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup pnpm
-      uses: pnpm/action-setup@v4
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         version: 10
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 22.x
         cache: pnpm
@@ -95,7 +105,7 @@ jobs:
     - name: Install & build
       run: pnpm install --frozen-lockfile && pnpm run build
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 18.x
 
@@ -108,15 +118,18 @@ jobs:
   react-18:
     # Peer range is react >=18 / react-redux >=8: run the suite against the oldest supported majors.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup pnpm
-      uses: pnpm/action-setup@v4
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         version: 10
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 22.x
         cache: pnpm
@@ -135,15 +148,18 @@ jobs:
     # (redux 4, @reduxjs/toolkit 1.9, react 18, react-redux 8), type-checks a consumer file
     # without skipLibCheck and runs the dist smoke test on Node 22 and Node 18.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup pnpm
-      uses: pnpm/action-setup@v4
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         version: 10
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 22.x
         cache: pnpm
@@ -159,12 +175,12 @@ jobs:
       run: |
         mkdir consumer && cd consumer
         npm init -y > /dev/null
-        npm install --no-audit --no-fund ../react-lens-cache-*.tgz redux@4 @reduxjs/toolkit@1.9 react@18 react-dom@18 react-redux@8 @types/react@18 @types/react-dom@18 typescript@5
+        npm install --ignore-scripts --no-audit --no-fund ../react-lens-cache-*.tgz redux@4 @reduxjs/toolkit@1.9 react@18 react-dom@18 react-redux@8 @types/react@18 @types/react-dom@18 typescript@5
         cp "$GITHUB_WORKSPACE/lib/scripts/consumer-types.ts" consumer.ts
         npx tsc --noEmit --strict --moduleResolution bundler --module esnext --target es2020 --jsx react-jsx consumer.ts
         node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 18.x
 
@@ -175,16 +191,19 @@ jobs:
   next-peers-canary:
     # Informational only: newest published peers (the `next` dist-tags are stale: react-redux@next is 9.0.0-rc.0). Must never block a release.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     continue-on-error: true
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup pnpm
-      uses: pnpm/action-setup@v4
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         version: 10
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24.x
         cache: pnpm
@@ -200,5 +219,5 @@ jobs:
       run: |
         mkdir canary && cd canary
         npm init -y > /dev/null
-        npm install --no-audit --no-fund ../react-lens-cache-*.tgz react@latest react-dom@latest react-redux@latest redux@latest @reduxjs/toolkit@latest
+        npm install --ignore-scripts --no-audit --no-fund ../react-lens-cache-*.tgz react@latest react-dom@latest react-redux@latest redux@latest @reduxjs/toolkit@latest
         node "$GITHUB_WORKSPACE/lib/scripts/smoke-dist.mjs" --installed
