@@ -181,6 +181,12 @@ changed. Without `serverState`, the store's current state is used.
 </Provider>
 ```
 
+**React Server Components (Next.js App Router):** the package starts with `"use client"`, so every
+export is a client reference. Create the store (`applyLensEnhancer`), entity lenses and selectors in
+modules that are imported from client components (e.g. the `StoreProvider` pattern), not in Server
+Components, route handlers or server actions: calling them there fails with "Attempted to call ... from
+the server".
+
 ---
 
 ## Recipes
@@ -541,6 +547,9 @@ does not copy the dictionary.
 
 `getLensMetrics` returns a defensive, JSON-serializable snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns a zeroed snapshot gracefully for stores without `applyLensEnhancer`.
 
+Top-level keys that are removed from the state are dropped from `sliceDirtyCounts` (and from the
+internal slice versions), so stores with dynamic top-level keys do not grow without bound.
+
 `resetLensMetrics` zeroes `totalDispatches`, `noopDispatches` and `sliceDirtyCounts` (e.g. between benchmark runs). It does not touch slice versions, `version` or `lastDirty`, so selector caches stay valid.
 
 ### Utilities & Debug
@@ -588,6 +597,18 @@ Dev warnings and errors from `react-lens-cache` link here.
   array/object with at most 64 items/keys. It still reaches the result (and is not `===`
   `store.getState()`) when nested deeper (`{ deep: { root: s } }`), inside a frozen or larger
   array/object, or inside a `Map`/`Set`/class instance. Return the slices you need instead of the root.
+- `createProxySelector` tracks property reads, `in`, key enumeration and descriptor *shapes*, but not a
+  value read through `Object.getOwnPropertyDescriptor(s, k).value` (tracking it would make every
+  `Object.keys()` call depend on all values). Read `s[k]` instead.
+- Inside `createProxySelector`, `s.__proto__` returns the prototype as a read-only tracked proxy, so
+  `s.__proto__ === Object.prototype` is `false`. Use `Object.getPrototypeOf(s)`.
+- Getters defined on state objects run again when `createProxySelector` checks whether a cached result
+  is still valid. Keep Redux state serializable (no getters with side effects).
+- A `createProxySelector` called inside another `createProxySelector` receives new tracking proxies on
+  each outer evaluation, so the inner cache never hits (results stay correct). Compose by passing the
+  raw state from outside, or write one proxy selector.
+- Values the library cannot inspect (class instances, `Map`/`Set`, revoked proxies) are treated as
+  opaque: they are compared by reference.
 
 ---
 

@@ -184,8 +184,12 @@ When suggesting features, please include:
 
 1. **Update `version` in both `package.json` and `lib/package.json`** (plus `llms.txt`, `SECURITY.md` and the version strings in `demo/index.html`)
 2. **Update `CHANGELOG.md`**, then run `pnpm docs:sync`
-3. **Create a release tag**
-4. **Publish to npm from `lib/`** (`prepublishOnly` runs type checks, lint, tests, build and the dist smoke test)
+3. **Merge to `main`, then push a tag `vX.Y.Z`** matching `lib/package.json`
+4. **The `Release` workflow publishes `lib/` to npm** with `npm publish --provenance` through npm trusted publishing (OIDC; no npm token is stored). `prepublishOnly` runs type checks, lint, tests, build and the dist smoke test first.
+
+One-time setup (maintainer): on npmjs.com add a trusted publisher for GitHub Actions (`ytahirkose/redux-lens-cache`, workflow `release.yml`, environment `npm`) and create the `npm` environment in the GitHub repository settings. Manual `npm publish` from `lib/` (with 2FA) remains possible as a fallback but produces no provenance.
+
+Dependency updates: Dependabot and `pnpm add/update` only pick versions published at least 7 days ago (`minimumReleaseAge` in `pnpm-workspace.yaml`).
 
 ## 📞 Getting Help
 

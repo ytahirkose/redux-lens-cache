@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-22
+
+### Fixes
+- **`applyLensEnhancer` no longer grows with removed top-level keys.** It kept a slice version and a `sliceDirtyCounts` entry for every top-level key ever seen, so a store whose root reducer adds and removes keys (sessions, tabs, ids) grew without bound (probe: 20,000 add/remove cycles left 20,001 versions for 0 live keys). Keys removed from the state are now dropped from `store.__lens.sliceVersions` and from `getLensMetrics(store).sliceDirtyCounts`. Once a key has been dropped, keys entering the version map start at the global `version` instead of `1`, so a key that comes back never repeats a version a cached selector already recorded. Stores whose top-level keys never change (all `combineReducers`/`configureStore` stores) report exactly the same numbers as before.
+- **Revoked proxies in state no longer make selectors throw.** `createProxySelector` and `useSmartSelector` auto-tracking checked values with `Array.isArray`/`Object.getPrototypeOf`, which throw for a revoked `Proxy`; such values are now passed through untouched, like a plain selector does.
+
+### Docs
+- GUIDE "Known limitations": descriptor values read with `Object.getOwnPropertyDescriptor(s, k).value` inside `createProxySelector` are not tracked; `s.__proto__` is the read-only tracked prototype inside proxy selectors; getters on state run again during cache checks; a proxy selector called inside another proxy selector re-runs on every outer evaluation (results stay correct).
+- Server Components: the bundle starts with `"use client"`, so every export (including `applyLensEnhancer`, `createEntityLens`, `createSmartSelector`) is a client reference in RSC bundlers. Create the store and selectors in client modules.
+- `SECURITY.md`: Node support policy and provenance; `CONTRIBUTING.md`: release through the tag-triggered trusted-publishing workflow.
+
+### Tooling & CI
+- GitHub Actions pinned by full commit SHA on their node24 majors (checkout v7.0.1, setup-node v7.2.0, pnpm/action-setup v6.1.1, configure-pages v6.0.0, upload-pages-artifact v5.0.1, deploy-pages v5.0.1); `persist-credentials: false`, job timeouts, CI concurrency, Pages permissions scoped to the deploy job, demo deploy on Node 24.
+- Test matrix: Node 20, 22, 24 and 26. Node 20 is end-of-life but stays tested because `engines.node` is `>=18` (Node 18 keeps its dist smoke job).
+- New `release.yml`: pushing a `v*` tag publishes with `npm publish --provenance` through npm trusted publishing (OIDC), without a stored npm token.
+- New Dependabot config (npm + GitHub Actions, grouped, 7-day cooldown) and pnpm `minimumReleaseAge` of 7 days; `peers-min` and canary consumers install with `--ignore-scripts`.
+- Dev dependencies: `@types/react` 19.3.4, `typescript-eslint` 8.76.0.
+
 ## [1.6.0] - 2026-12-22
 
 ### Fixes
