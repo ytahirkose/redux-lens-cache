@@ -3,6 +3,7 @@ import { ReactReduxContext, ReactReduxContextValue } from 'react-redux';
 import type { StoreWithLens } from '../core/types';
 import { logLastDirty } from '../devtools/log';
 import { isDevEnv } from '../core/env';
+import { TROUBLESHOOTING_URL } from '../core/docs';
 
 export interface LensConfig {
   dev?: {
@@ -21,10 +22,24 @@ export type LensProviderProps = React.PropsWithChildren<LensConfig>;
 
 const LensCtx = createContext<LensConfig | null>(null);
 
+/**
+ * Optional provider for dev tooling. With `dev={{ log: true }}` it logs the top-level slices
+ * dirtied by every state-changing dispatch (requires `applyLensEnhancer`). Render it inside the
+ * react-redux `<Provider>`.
+ *
+ * @example
+ * <Provider store={store}>
+ *   <LensProvider dev={{ log: import.meta.env.DEV, label: 'app' }}>
+ *     <App />
+ *   </LensProvider>
+ * </Provider>
+ */
 export function LensProvider({ children, dev }: LensProviderProps) {
   const rr = useContext(ReactReduxContext as React.Context<ReactReduxContextValue<any, any> | null>);
   if (!rr && isDevEnv()) {
-    console.warn('[react-lens-cache] ReactReduxContext not found. Wrap with <Provider store={...}>.');
+    console.warn(
+      `[react-lens-cache] ReactReduxContext not found. Wrap with <Provider store={...}>. See ${TROUBLESHOOTING_URL}`
+    );
   }
   const store = rr?.store as StoreWithLens | undefined;
   const log = dev?.log === true;
@@ -33,7 +48,9 @@ export function LensProvider({ children, dev }: LensProviderProps) {
   useEffect(() => {
     if (!log || !store) return;
     if (!store.__lens) {
-      console.warn('[react-lens-cache] dev.log is enabled but the store has no applyLensEnhancer().');
+      console.warn(
+        `[react-lens-cache] dev.log is enabled but the store has no applyLensEnhancer(). See ${TROUBLESHOOTING_URL}`
+      );
       return;
     }
     return store.subscribe(() => {

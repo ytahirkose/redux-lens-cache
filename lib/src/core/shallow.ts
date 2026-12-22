@@ -22,6 +22,13 @@ function isSpecialBuiltin(x: object): boolean {
   );
 }
 
+/**
+ * Shallow equality: `Object.is` on own enumerable keys of plain objects and on array items.
+ * `Date`, `RegExp`, `Map` and `Set` are compared by content; arrays never equal plain objects.
+ *
+ * @example
+ * useSmartSelector((s: RootState) => ({ a: s.x.a, b: s.y.b }), { equalityFn: shallowEqual });
+ */
 export function shallowEqual(a: any, b: any): boolean {
   if (Object.is(a, b)) return true;
   if (!isObjectLike(a) || !isObjectLike(b)) return false;
@@ -70,6 +77,13 @@ export function shallowEqual(a: any, b: any): boolean {
   return true;
 }
 
+/**
+ * Returns the own top-level keys whose values differ (`Object.is`) between two state objects,
+ * limited to `paths` when given. Returns `['__root__']` for primitives and non-plain built-ins.
+ *
+ * @example
+ * diffTopLevel({ a: 1, b: 2 }, { a: 1, b: 3 }); // ['b']
+ */
 export function diffTopLevel(prev: any, next: any, paths?: string[]): string[] {
   if (Object.is(prev, next)) return [];
   if (!isObjectLike(prev) || !isObjectLike(next)) return ['__root__'];

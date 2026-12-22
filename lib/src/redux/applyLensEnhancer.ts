@@ -42,6 +42,21 @@ function otherKeysChanged(prev: unknown, next: unknown, paths: ReadonlySet<strin
   return false;
 }
 
+/**
+ * Redux store enhancer that records per-top-level-slice versions synchronously during reduction
+ * (before subscribers are notified) and attaches them as `store.__lens`. `useSmartSelector` uses
+ * these versions to skip selectors whose slices did not change. Also exported as
+ * `applyRTKLensEnhancer`.
+ *
+ * @example
+ * // Redux Toolkit
+ * const store = configureStore({
+ *   reducer: { user, chat },
+ *   enhancers: (getDefault) => getDefault().concat(applyRTKLensEnhancer())
+ * });
+ * // Plain Redux
+ * const store = createStore(rootReducer, applyLensEnhancer({ paths: ['user', 'chat'] }));
+ */
 export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer {
   const paths = opts.paths && opts.paths.length > 0 ? new Set(opts.paths) : undefined;
   const pathList = paths ? Array.from(paths) : undefined;

@@ -3,6 +3,7 @@ import { ReactReduxContext, type ReactReduxContextValue } from 'react-redux';
 import { ROOT_KEY, sliceVersion, type LensMeta, type StoreWithLens } from '../core/types';
 import { isPlainObjectOrArray, shallowEqual as defaultShallow } from '../core/shallow';
 import { isDevEnv } from '../core/env';
+import { TROUBLESHOOTING_URL, describeFn } from '../core/docs';
 
 /**
  * Dev-mode slice-hint check frequency:
@@ -13,6 +14,18 @@ import { isDevEnv } from '../core/env';
  * The check never runs in production builds (`process.env.NODE_ENV === 'production'`).
  */
 export type SliceCheckMode = 'once' | 'always' | 'never';
+
+/**
+ * Dev-mode selector stability check frequency (react-redux `stabilityCheck` parity):
+ * - `'never'` (default): disabled.
+ * - `'once'`: on the first computation of each hook instance, call the selector a second time
+ *   with the same state and `console.warn` if the two results are not equal (by `equalityFn` /
+ *   `shallow`). A selector that returns a new object/array on every call re-renders on every
+ *   relevant dispatch; memoize it (e.g. `createProxySelector`, `createSmartSelector`).
+ * - `'always'`: check on every recomputation.
+ * Never runs in production builds.
+ */
+export type StabilityCheckMode = 'once' | 'always' | 'never';
 
 export interface UseSmartSelectorOptions<TSelected, TSliceKey extends string = string> {
   /** Custom equality used to keep the previous result reference (default `Object.is`). */
@@ -27,6 +40,11 @@ export interface UseSmartSelectorOptions<TSelected, TSliceKey extends string = s
   slice?: TSliceKey | ReadonlyArray<TSliceKey>;
   /** Dev-only check that `slice` lists every slice the selector reads (default `'once'`). */
   sliceCheck?: SliceCheckMode;
+  /**
+   * Opt-in dev-only check that the selector returns an equal result when called twice with the
+   * same state (default `'never'`). See {@link StabilityCheckMode}.
+   */
+  stabilityCheck?: StabilityCheckMode;
   /**
    * Custom React context passed to react-redux `<Provider context={...}>`
    * (default: react-redux's `ReactReduxContext`).
@@ -174,7 +192,7 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
   if (!rr) {
     throw new Error(
       '[react-lens-cache] useSmartSelector must be used under a react-redux <Provider store={store}> ' +
-        '(or the custom `context` passed in options).'
+        `(or the custom \`context\` passed in options). See ${TROUBLESHOOTING_URL}`
     );
   }
   const { store } = rr;
@@ -196,6 +214,8 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
   const explicitSliceKey = explicitSlices ? encodeSliceKey(explicitSlices) : undefined;
   const sliceCheck: SliceCheckMode = opts.sliceCheck ?? 'once';
   const sliceCheckedRef = React.useRef(false);
+  const stabilityCheck: StabilityCheckMode = opts.stabilityCheck ?? 'never';
+  const stabilityCheckedRef = React.useRef(false);
 
   // Last value that React actually committed. Written only in an effect (never during
   // render) and used to keep references stable when the memoized snapshot is rebuilt.
@@ -216,6 +236,27 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
         : undefined;
     const hasPrev = sameStore;
     const prevValue = committed.value as TSelected;
+
+    const checkStability = (state: S, first: TSelected): void => {
+      if (
+        stabilityCheck === 'never' ||
+        (stabilityCheck === 'once' && stabilityCheckedRef.current) ||
+        !isDevEnv()
+      ) {
+        return;
+      }
+      stabilityCheckedRef.current = true;
+      const second = selector(state);
+      if (!equality(first, second)) {
+        console.warn(
+          `[react-lens-cache] useSmartSelector${describeFn(selector)}: the selector returned a ` +
+            'different result when called twice with the same state, so the component re-renders ' +
+            'whenever its slices change even if nothing it shows changed. Memoize the result ' +
+            '(createProxySelector / createSmartSelector) or pass `shallow: true` / `equalityFn`. ' +
+            `(Silence with \`stabilityCheck: 'never'\`.) See ${TROUBLESHOOTING_URL}`
+        );
+      }
+    };
 
     const settle = (next: TSelected): TSelected => {
       if (memo) return equality(memo.sel, next) ? memo.sel : next;
@@ -245,12 +286,13 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
             const missing = missingSlices(tracked.slices, fixedSlices);
             if (missing.length > 0) {
               console.warn(
-                `[react-lens-cache] useSmartSelector: the selector read ${missing
+                `[react-lens-cache] useSmartSelector${describeFn(selector)}: the selector read ${missing
                   .map((k) => JSON.stringify(k))
                   .join(', ')} but \`slice\` only lists ${JSON.stringify(fixedSlices)}. ` +
                   'The component will not update when those slices change. Add them to `slice`, ' +
                   'or omit `slice` to track accessed slices automatically. ' +
-                  "(Silence with `sliceCheck: 'never'`.)"
+                  "(Silence with `sliceCheck: 'never'`.) " +
+                  `See ${TROUBLESHOOTING_URL}`
               );
             }
           } else {
@@ -262,6 +304,7 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
           next = tracked.result;
           slices = tracked.slices;
         }
+        checkStability(state, next);
         const sel = settle(next);
         memo = { sel, state, slices, versions: readVersions(lens, slices) };
         return sel;
@@ -269,7 +312,9 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
 
       // Fallback when store does not have applyLensEnhancer installed
       if (memo && Object.is(memo.state, state)) return memo.sel;
-      const sel = settle(selector(state));
+      const next = selector(state);
+      checkStability(state, next);
+      const sel = settle(next);
       memo = { sel, state, slices: [], versions: [] };
       return sel;
     };
@@ -290,7 +335,7 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
 
     return { getSnapshot: snapshot, getServerSnapshot: serverSnapshot, getMemo: () => memo };
     // `explicitSlices` is intentionally represented by `explicitSliceKey` in the deps.
-  }, [store, getServerState, selector, explicitSliceKey, equality, sliceCheck]);
+  }, [store, getServerState, selector, explicitSliceKey, equality, sliceCheck, stabilityCheck]);
 
   const subscribe = React.useCallback((notify: () => void) => store.subscribe(notify), [store]);
 

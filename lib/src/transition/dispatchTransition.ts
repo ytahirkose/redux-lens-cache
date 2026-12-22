@@ -16,7 +16,19 @@ export type TransitionWork<A extends Action = Action> =
 
 /**
  * Runs `work` inside React's `startTransition` (falls back to a synchronous call when
- * `startTransition` is unavailable), marking the resulting re-renders as non-urgent.
+ * `startTransition` is unavailable).
+ *
+ * Important: React renders updates of external stores read through `useSyncExternalStore`
+ * (react-redux `useSelector` and `useSmartSelector`) as blocking, even inside a transition.
+ * So this does **not** make Redux-driven re-renders interruptible. What it does: groups the
+ * dispatches into one `startTransition` call, and any React state updates (`useState`,
+ * `useReducer`) made in the same callback are treated as non-urgent transition updates.
+ *
+ * @example
+ * dispatchTransition(dispatch, (d) => {
+ *   d(setQuery(next));
+ *   setTab('results'); // local state update: non-urgent
+ * });
  */
 export function dispatchTransition<A extends Action = Action>(
   dispatch: Dispatch<A>,

@@ -5,7 +5,10 @@ export type {
   EntityId,
   EntitySliceState,
   EntityLensOptions,
-  EntityLens
+  EntityLens,
+  EntityOfSlice,
+  CreateEntityLens,
+  CreateEntityLensWithTypes
 } from './redux/createEntityLens';
 export { LensProvider, useLensConfig } from './react/LensProvider';
 export type { LensConfig, LensProviderProps } from './react/LensProvider';
@@ -14,7 +17,8 @@ export type {
   UseSmartSelectorOptions,
   UseSmartSelector,
   TypedUseSmartSelector,
-  SliceCheckMode
+  SliceCheckMode,
+  StabilityCheckMode
 } from './react/useSmartSelector';
 export { createSmartSelector } from './react/createSmartSelector';
 export type {
@@ -34,6 +38,6 @@ export type { TransitionWork } from './transition/dispatchTransition';
 export { shallowEqual, diffTopLevel } from './core/shallow';
 export { LRU } from './core/lru';
 export { logLastDirty } from './devtools/log';
-export { getLensMetrics } from './devtools/metrics';
+export { getLensMetrics, resetLensMetrics } from './devtools/metrics';
 export type { LensMetrics } from './devtools/metrics';
 export type { StoreWithLens, LensMeta, SliceKey } from './core/types';

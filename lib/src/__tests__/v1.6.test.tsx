@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, expectTypeOf, vi, afterEach } from 'vitest';
 import { render, act, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { renderToString } from 'react-dom/server';
@@ -17,7 +17,8 @@ import {
   applyRTKLensEnhancer,
   createEntityLens,
   createProxySelector,
-  useSmartSelector
+  useSmartSelector,
+  type StoreWithLens
 } from '../index';
 
 afterEach(() => {
@@ -423,5 +424,147 @@ describe('RTK store composition sanity (unchanged behaviour)', () => {
       store.dispatch(a.actions.inc());
     });
     expect(screen.getByTestId('v')).toHaveTextContent('1');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Features: stabilityCheck, resetLensMetrics, createEntityLens.withTypes, warning text
+// ---------------------------------------------------------------------------
+describe('useSmartSelector stabilityCheck (opt-in)', () => {
+  type S = { a: { v: number }; b: number };
+  const makeStore = () =>
+    createStore(
+      ((s: S = { a: { v: 1 }, b: 0 }, ac: { type: string }) =>
+        ac.type === 'b' ? { ...s, b: s.b + 1 } : s) as Reducer<S>,
+      applyLensEnhancer()
+    );
+
+  it("is off by default ('never'): unstable selectors run once and do not warn", () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let runs = 0;
+    function selectUnstable(s: S) {
+      runs++;
+      return { v: s.a.v };
+    }
+    function C() {
+      useSmartSelector(selectUnstable, { slice: 'a', sliceCheck: 'never' });
+      return null;
+    }
+    render(<Provider store={makeStore()}><C /></Provider>);
+    expect(warn).not.toHaveBeenCalled();
+    expect(runs).toBe(1);
+  });
+
+  it("'once' warns (with the selector name and docs link) for a selector returning new objects", () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    function selectUnstable(s: S) {
+      return { v: s.a.v };
+    }
+    function C() {
+      useSmartSelector(selectUnstable, { stabilityCheck: 'once' });
+      return null;
+    }
+    const store = makeStore();
+    render(<Provider store={store}><C /></Provider>);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toMatch(/useSmartSelector \(selectUnstable\)/);
+    expect(String(warn.mock.calls[0][0])).toMatch(/GUIDE\.md#troubleshooting/);
+  });
+
+  it("'once' does not warn for stable selectors or when equalityFn makes results equal", () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    function C() {
+      useSmartSelector((s: S) => s.a, { stabilityCheck: 'once' });
+      useSmartSelector((s: S) => ({ v: s.a.v }), { stabilityCheck: 'once', shallow: true });
+      useSmartSelector(createProxySelector((s: S) => ({ v: s.a.v })), { stabilityCheck: 'always' });
+      return null;
+    }
+    render(<Provider store={makeStore()}><C /></Provider>);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('never runs the extra call in production builds', () => {
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let runs = 0;
+      function C() {
+        useSmartSelector(
+          (s: S) => {
+            runs++;
+            return { v: s.a.v };
+          },
+          { stabilityCheck: 'always' }
+        );
+        return null;
+      }
+      render(<Provider store={makeStore()}><C /></Provider>);
+      expect(runs).toBe(1);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+});
+
+describe('sliceCheck warning text', () => {
+  it('names the selector and links the troubleshooting guide', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createStore(
+      ((s = { a: 1, b: 2 }) => s) as Reducer<{ a: number; b: number }>,
+      applyLensEnhancer()
+    );
+    function selectSum(s: { a: number; b: number }) {
+      return s.a + s.b;
+    }
+    function C() {
+      useSmartSelector(selectSum, { slice: 'a' });
+      return null;
+    }
+    render(<Provider store={store}><C /></Provider>);
+    expect(String(warn.mock.calls[0][0])).toMatch(/useSmartSelector \(selectSum\): the selector read "b"/);
+    expect(String(warn.mock.calls[0][0])).toMatch(/GUIDE\.md#troubleshooting/);
+  });
+});
+
+describe('resetLensMetrics', () => {
+  it('zeroes dispatch counters but keeps versions (caches stay valid)', async () => {
+    const { getLensMetrics, resetLensMetrics } = await import('../index');
+    const store = createStore(
+      ((s = { a: 0 }, ac: { type: string }) => (ac.type === 'inc' ? { a: s.a + 1 } : s)) as Reducer<{ a: number }>,
+      applyLensEnhancer()
+    );
+    store.dispatch({ type: 'inc' });
+    store.dispatch({ type: 'noop' });
+    const before = getLensMetrics(store);
+    expect(before.totalDispatches).toBe(2);
+    resetLensMetrics(store);
+    const after = getLensMetrics(store);
+    expect(after).toMatchObject({ totalDispatches: 0, noopDispatches: 0, sliceDirtyCounts: {} });
+    expect(after.version).toBe(before.version);
+    expect((store as StoreWithLens).__lens!.sliceVersions.get('a')).toBe(1);
+    expect(() => resetLensMetrics(undefined)).not.toThrow();
+    expect(() => resetLensMetrics(createStore(((s = 0) => s) as Reducer<number>))).not.toThrow();
+  });
+});
+
+describe('createEntityLens.withTypes', () => {
+  it('infers the entity type from RootState and behaves like createEntityLens', () => {
+    interface Todo {
+      id: string;
+      title: string;
+    }
+    const adapter = createEntityAdapter<Todo>();
+    const state = {
+      todos: adapter.setAll(adapter.getInitialState(), [{ id: 'a', title: 'A' }]),
+      other: 1
+    };
+    const lens = createEntityLens.withTypes<typeof state>()('todos', { maxSize: 10 });
+    const todo = lens.selectById('a')(state);
+    expectTypeOf(todo).toEqualTypeOf<Todo | undefined>();
+    expectTypeOf(lens.selectAll(state)).toEqualTypeOf<Todo[]>();
+    expect(todo?.title).toBe('A');
+    expect(lens.selectAll(state)).toEqual([{ id: 'a', title: 'A' }]);
   });
 });

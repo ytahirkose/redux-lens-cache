@@ -1,4 +1,5 @@
 import { isPlainObjectOrArray } from './shallow';
+import { TROUBLESHOOTING_URL } from './docs';
 
 export interface ProxySelectorOptions<R = any> {
   /**
@@ -91,7 +92,8 @@ function createLazyShadow(orig: object): object {
 function readOnlyError(op: string, prop: PropertyKey): TypeError {
   return new TypeError(
     `[react-lens-cache] createProxySelector: cannot ${op} property ${String(prop)} - state is ` +
-      'read-only inside selectors. Copy before mutating (e.g. `[...s.items].sort()`, `{ ...s.user }`).'
+      'read-only inside selectors. Copy before mutating (e.g. `[...s.items].sort()`, `{ ...s.user }`). ' +
+      `See ${TROUBLESHOOTING_URL}`
   );
 }
 
@@ -253,8 +255,17 @@ function unwrapResult<T>(
  * properties actually read during execution. When unrelated sibling keys or high-frequency
  * streaming buffers mutate, the memoized result is reused without recomputation.
  *
- * Safely handles frozen/sealed objects (e.g., RTK/Immer dev state), cycles, arrays, `in`/`Object.keys`,
- * `Map`/`Set`/`Date`/`RegExp`/class instances (treated as atomic values), and throwing selectors.
+ * Safely handles frozen/sealed objects (RTK/Immer state; wrapped lazily, without copying),
+ * cycles, arrays, `in`/`Object.keys`, `Map`/`Set`/`Date`/`RegExp`/class instances (treated as
+ * atomic values), and throwing selectors. State is read-only inside the selector. Comparing
+ * tracked values with references from outside the selector (`indexOf(raw)`, `=== raw`) does not
+ * match, because tracked objects are proxies during evaluation: compare IDs instead.
+ * `maxSize` values that are not finite fall back to `10`.
+ *
+ * @example
+ * const selectMessages = createProxySelector((s: RootState) => s.chat.messages, { memoize: 'weakmap' });
+ * // Re-runs only when `chat.messages` changes, not on `chat.streamingBuffer` token updates.
+ * const messages = useSmartSelector(selectMessages, { slice: 'chat' });
  */
 export function createProxySelector<S, R>(
   selector: (state: S) => R,

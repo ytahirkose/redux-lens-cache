@@ -96,6 +96,18 @@ function isExpired<R>(entry: CacheEntry<R>, now: number): boolean {
   return entry.expiresAt !== undefined && now >= entry.expiresAt;
 }
 
+/**
+ * Memoized parameterized selector. `'lru'` (default) keeps up to `cacheSize` (200) entries keyed by
+ * argument identity (or a custom `key`), with optional `ttl` and `onEvict`. `'weakmap'` keeps a
+ * GC-friendly WeakMap trie for object/function/unique-symbol arguments; primitive-only argument
+ * branches live in a `Map` that is not size-bounded.
+ *
+ * @example
+ * const selectTodo = createSmartSelector((todos: Todo[], id: string) => todos.find((t) => t.id === id), {
+ *   cacheSize: 50
+ * });
+ * selectTodo(state.todos, 'a');
+ */
 export function createSmartSelector<Args extends any[], R, K = any>(
   projector: (...args: Args) => R,
   opts: SmartSelectorOptions<K, R> = {}

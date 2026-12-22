@@ -78,10 +78,12 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint src",
     "test": "vitest --run",
     "test:watch": "vitest",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run typecheck:test && npm run lint && npm run test && npm run build && npm run smoke",
+    "smoke": "node scripts/smoke-dist.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",

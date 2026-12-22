@@ -1,3 +1,11 @@
+/**
+ * Small bounded least-recently-used cache (`Map`-based). `limit` defaults to `200`; non-finite
+ * values fall back to `200` and values below `1` become `1`. `onEvict` runs for capacity evictions.
+ *
+ * @example
+ * const cache = new LRU<string, number>(2);
+ * cache.set('a', 1); cache.set('b', 2); cache.get('a'); cache.set('c', 3); // evicts 'b'
+ */
 export class LRU<K, V> {
   private limit: number;
   private map = new Map<K, V>();

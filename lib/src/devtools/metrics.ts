@@ -50,3 +50,24 @@ export function getLensMetrics(store: StoreWithLens | null | undefined): LensMet
     lastDirty: Array.from(meta.lastDirty)
   };
 }
+
+/**
+ * Resets the dispatch counters reported by `getLensMetrics` (`totalDispatches`,
+ * `noopDispatches`, `sliceDirtyCounts`) to zero, e.g. between benchmark runs or tests.
+ * Slice versions, `version` and `lastDirty` are not touched, so caches stay valid.
+ * No-op for stores without `applyLensEnhancer`.
+ *
+ * @example
+ * resetLensMetrics(store);
+ * runScenario();
+ * console.table(getLensMetrics(store).sliceDirtyCounts);
+ */
+export function resetLensMetrics(store: StoreWithLens | null | undefined): void {
+  const meta = store?.__lens;
+  if (!meta) return;
+  const metrics = lensMetricsRegistry.get(meta);
+  if (!metrics) return;
+  metrics.totalDispatches = 0;
+  metrics.noopDispatches = 0;
+  metrics.sliceDirtyCounts.clear();
+}
