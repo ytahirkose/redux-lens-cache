@@ -16,7 +16,7 @@
 ### Tooling & CI
 - GitHub Actions pinned by full commit SHA on their node24 majors (checkout v7.0.1, setup-node v7.2.0, pnpm/action-setup v6.1.1, configure-pages v6.0.0, upload-pages-artifact v5.0.1, deploy-pages v5.0.1); `persist-credentials: false`, job timeouts, CI concurrency, Pages permissions scoped to the deploy job, demo deploy on Node 24.
 - Test matrix: Node 20, 22, 24 and 26. Node 20 is end-of-life but stays tested because `engines.node` is `>=18` (Node 18 keeps its dist smoke job).
-- New `release.yml`: pushing a `v*` tag publishes with `npm publish --provenance` through npm trusted publishing (OIDC), without a stored npm token.
+- New `release.yml`: pushing a `v*` tag (which must be on `main` and match the package version) runs the checks and `npm pack` in a job without an OIDC token, then a separate `npm`-environment job publishes that tarball with `npm publish --provenance --ignore-scripts` through npm trusted publishing (OIDC), without a stored npm token. An already published version is skipped.
 - New Dependabot config (npm + GitHub Actions, grouped, 7-day cooldown) and pnpm `minimumReleaseAge` of 7 days; `peers-min` and canary consumers install with `--ignore-scripts`.
 - Dev dependencies: `@types/react` 19.3.4, `typescript-eslint` 8.76.0.
 

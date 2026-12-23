@@ -185,7 +185,7 @@ When suggesting features, please include:
 1. **Update `version` in both `package.json` and `lib/package.json`** (plus `llms.txt`, `SECURITY.md` and the version strings in `demo/index.html`)
 2. **Update `CHANGELOG.md`**, then run `pnpm docs:sync`
 3. **Merge to `main`, then push a tag `vX.Y.Z`** matching `lib/package.json`
-4. **The `Release` workflow publishes `lib/` to npm** with `npm publish --provenance` through npm trusted publishing (OIDC; no npm token is stored). `prepublishOnly` runs type checks, lint, tests, build and the dist smoke test first.
+4. **The `Release` workflow publishes `lib/` to npm.** Its `build` job checks that the tag is on `main` and matches the version, runs type checks, lint, tests, build and the dist smoke test, and packs the tarball without access to an OIDC token. The `publish` job (environment `npm`) publishes that tarball with `npm publish --provenance --ignore-scripts` through npm trusted publishing (no npm token is stored); a version already on npm is skipped.
 
 One-time setup (maintainer): on npmjs.com add a trusted publisher for GitHub Actions (`ytahirkose/redux-lens-cache`, workflow `release.yml`, environment `npm`) and create the `npm` environment in the GitHub repository settings. Manual `npm publish` from `lib/` (with 2FA) remains possible as a fallback but produces no provenance.
 
