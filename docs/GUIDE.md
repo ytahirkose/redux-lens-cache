@@ -547,9 +547,6 @@ does not copy the dictionary.
 
 `getLensMetrics` returns a defensive, JSON-serializable snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns a zeroed snapshot gracefully for stores without `applyLensEnhancer`.
 
-Top-level keys that are removed from the state are dropped from `sliceDirtyCounts` (and from the
-internal slice versions), so stores with dynamic top-level keys do not grow without bound.
-
 `resetLensMetrics` zeroes `totalDispatches`, `noopDispatches` and `sliceDirtyCounts` (e.g. between benchmark runs). It does not touch slice versions, `version` or `lastDirty`, so selector caches stay valid.
 
 ### Utilities & Debug
@@ -597,6 +594,11 @@ Dev warnings and errors from `react-lens-cache` link here.
   array/object with at most 64 items/keys. It still reaches the result (and is not `===`
   `store.getState()`) when nested deeper (`{ deep: { root: s } }`), inside a frozen or larger
   array/object, or inside a `Map`/`Set`/class instance. Return the slices you need instead of the root.
+- `applyLensEnhancer` keeps a version (and a `getLensMetrics` dirty count) for every top-level key it has
+  ever seen, including keys that were removed, so that removals always reach selectors. With
+  `combineReducers` / `configureStore` / `combineSlices` the key set is small and fixed. A root reducer
+  whose top-level keys are dynamic (session or entity IDs) grows with every new key: nest them under one
+  slice (`state.sessions[id]`) instead.
 - `createProxySelector` tracks property reads, `in`, key enumeration and descriptor *shapes*, but not a
   value read through `Object.getOwnPropertyDescriptor(s, k).value` (tracking it would make every
   `Object.keys()` call depend on all values). Read `s[k]` instead.

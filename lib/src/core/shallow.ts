@@ -20,6 +20,19 @@ export function isPlainObjectOrArray(x: unknown): x is Record<PropertyKey, unkno
 
 const hasOwn = Object.prototype.hasOwnProperty;
 
+/**
+ * `true` for a revoked `Proxy`: `Array.isArray` throws only for those. Such values cannot be
+ * inspected, so they are compared by reference only.
+ */
+export function isRevokedProxy(x: object): boolean {
+  try {
+    Array.isArray(x);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function isSpecialBuiltin(x: object): boolean {
   return (
     x instanceof Date ||
@@ -41,6 +54,7 @@ function isSpecialBuiltin(x: object): boolean {
 export function shallowEqual(a: any, b: any): boolean {
   if (Object.is(a, b)) return true;
   if (!isObjectLike(a) || !isObjectLike(b)) return false;
+  if (isRevokedProxy(a) || isRevokedProxy(b)) return false;
 
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b)) return false;
@@ -96,6 +110,7 @@ export function shallowEqual(a: any, b: any): boolean {
 export function diffTopLevel(prev: any, next: any, paths?: string[]): string[] {
   if (Object.is(prev, next)) return [];
   if (!isObjectLike(prev) || !isObjectLike(next)) return ['__root__'];
+  if (isRevokedProxy(prev) || isRevokedProxy(next)) return ['__root__'];
   const dirty: string[] = [];
   if (paths && paths.length > 0) {
     for (const k of paths) {
