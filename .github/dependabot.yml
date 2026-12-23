@@ -8,8 +8,8 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     ignore:
-      # jest-dom 8 needs Node >= 22 and vitest >= 5; the dev toolchain must still run on Node 20
-      # and stays on vitest 4. Revisit together with the vitest 5 migration.
+      # jest-dom 8 requires the peer vitest >=5 <6; the dev toolchain stays on vitest 4.
+      # Revisit together with the vitest 5 migration.
       - dependency-name: '@testing-library/jest-dom'
         update-types: [ 'version-update:semver-major' ]
     groups:

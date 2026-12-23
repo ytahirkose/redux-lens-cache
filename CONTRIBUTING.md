@@ -184,7 +184,7 @@ When suggesting features, please include:
 
 1. **Update `version` in both `package.json` and `lib/package.json`** (plus `llms.txt`, `SECURITY.md` and the version strings in `demo/index.html`)
 2. **Update `CHANGELOG.md`**, then run `pnpm docs:sync`
-3. **Merge to `main`, then push a tag `vX.Y.Z`** matching `lib/package.json`
+3. **Publish before `main` points at the new version.** Pushing `main` deploys the demo, whose esm.sh fallback pins `react-lens-cache@X.Y.Z`. The `Release` workflow requires the tag to be on `main`, so merge locally and push branch and tag in one atomic push: `git push --atomic origin main vX.Y.Z` (the demo serves its own `dist` first; only the esm.sh fallback waits for the publish job). For a manual fallback release, run `npm publish` from `lib/` first and push `main` afterwards.
 4. **The `Release` workflow publishes `lib/` to npm.** Its `build` job checks that the tag is on `main` and matches the version, runs type checks, lint, tests, build and the dist smoke test, and packs the tarball without access to an OIDC token. The `publish` job (environment `npm`) publishes that tarball with `npm publish --provenance --ignore-scripts` through npm trusted publishing (no npm token is stored); a version already on npm is skipped.
 
 One-time setup (maintainer): on npmjs.com add a trusted publisher for GitHub Actions (`ytahirkose/redux-lens-cache`, workflow `release.yml`, environment `npm`) and create the `npm` environment in the GitHub repository settings. Manual `npm publish` from `lib/` (with 2FA) remains possible as a fallback but produces no provenance.

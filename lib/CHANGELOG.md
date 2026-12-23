@@ -5,16 +5,17 @@
 ## [1.6.2] - 2026-12-23
 
 ### Fixes
-- **`shallowEqual` called any two `ArrayBuffer`s, `DataView`s, `WeakMap`s or `WeakSet`s equal.** Their contents are not own enumerable keys, so the key comparison found nothing to compare: `useSmartSelector(s => s.file.data, { shallow: true })` kept the old buffer after it was replaced. They now compare by reference (as `diffTopLevel` already did). Distinct instances that used to be "equal" are now "not equal", which can only cause an extra render, never a stale one.
+- **`shallowEqual` called any two `ArrayBuffer`s, `DataView`s, `WeakMap`s or `WeakSet`s equal.** Their contents are not own enumerable keys, so the key comparison found nothing to compare: `useSmartSelector(s => s.file.data, { shallow: true })` kept the old buffer after it was replaced. They now compare by reference (as `diffTopLevel` already did). More generally, two different objects without own enumerable keys are now equal only when both are plain objects or arrays (cross-realm and null-prototype plain objects included), so `SharedArrayBuffer`, `Blob`, `URL`, `Error`, `Headers` and classes holding only `#private` fields compare by reference too. Distinct instances that used to be "equal" are now "not equal", which can only cause an extra render, never a stale one; a selector that builds a new key-less instance on every call is still served from the slice-version memo, so it does not loop (tested under StrictMode).
+- **`shallowEqual` on typed arrays** compared items through `Object.keys`, which builds one string per index (about 700 ms for 5,000,000 items). Typed arrays now compare by constructor, length and an index loop with `Object.is` (NaN still equals NaN; `Uint8Array([1])` no longer equals `Int8Array([1])`; extra non-index properties on a typed array are no longer compared).
 
 ### Docs
-- GUIDE "Known limitations": the per-top-level-key version maps of `applyLensEnhancer` cost about 100 bytes per key ever seen (1,000,000 keys ≈ 87 MB), and `applyLensEnhancer({ paths })` bounds them (other keys share the `__other__` version). `shallowEqual` compares class instances by own enumerable keys (react-redux parity), so instances that keep their data in private fields or prototype getters compare equal.
+- GUIDE "Known limitations": the per-top-level-key version maps of `applyLensEnhancer` cost about 100 bytes per key ever seen (1,000,000 keys ≈ 87 MB), and `applyLensEnhancer({ paths })` bounds them (other keys share the `__other__` version). `shallowEqual` compares class instances that have own keys by those keys only (react-redux parity).
 - `SECURITY.md`: 1.6.1 and earlier were published manually (registry signatures, no provenance); provenance applies to releases made by `release.yml`.
 
 ### Tooling & CI
 - The esbuild override moved from `package.json` (`pnpm.overrides`) to `pnpm-workspace.yaml`, and the root `package.json` pins `"packageManager": "pnpm@10.34.9"` (pnpm/action-setup reads it). Dependabot's pnpm ignored the old location, so its lockfiles dropped the override (esbuild 0.27.7, GHSA-g7r4-m6w7-qqqr) and failed `--frozen-lockfile`.
 - Lockfile entries younger than the 7-day cooldown (lru-cache 11.6.4, tinyexec 1.6.0, tldts 7.6.10) re-resolved to older releases.
-- Dev dependencies: eslint 10.17.0 + @eslint/js 10.0.1 (eslint 9 is no longer supported upstream), globals 17.15.0, vite 8.4.4 (example; vitest now shares it), eslint-plugin-react-refresh 0.5.8 (example). Dependabot ignores `@testing-library/jest-dom` majors until the vitest 5 migration (8.x needs Node >= 22 and vitest 5).
+- Dev dependencies: eslint 10.17.0 + @eslint/js 10.0.1 (eslint 9 is no longer supported upstream), globals 17.15.0, vite 8.4.4 (example; vitest now shares it), eslint-plugin-react-refresh 0.5.8 (example). Dependabot ignores `@testing-library/jest-dom` majors until the vitest 5 migration (8.x requires the peer vitest >= 5; the locked 6.10.0 already declares Node >= 22 in `engines`, which pnpm does not enforce).
 
 ## [1.6.1] - 2026-12-22
 
