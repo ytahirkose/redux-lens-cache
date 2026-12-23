@@ -44,9 +44,20 @@ function isSpecialBuiltin(x: object): boolean {
   );
 }
 
+/** `ArrayBuffer`, `DataView`, `WeakMap`, `WeakSet`: values that hold no own enumerable keys. */
+function isOpaqueBuiltin(x: object): boolean {
+  return (
+    x instanceof ArrayBuffer ||
+    x instanceof DataView ||
+    x instanceof WeakMap ||
+    x instanceof WeakSet
+  );
+}
+
 /**
- * Shallow equality: `Object.is` on own enumerable keys of plain objects and on array items.
- * `Date`, `RegExp`, `Map` and `Set` are compared by content; arrays never equal plain objects.
+ * Shallow equality: `Object.is` on own enumerable keys of objects and on array items.
+ * `Date`, `RegExp`, `Map` and `Set` are compared by content; `ArrayBuffer`, `DataView`, `WeakMap`
+ * and `WeakSet` by reference; arrays never equal plain objects.
  *
  * @example
  * useSmartSelector((s: RootState) => ({ a: s.x.a, b: s.y.b }), { equalityFn: shallowEqual });
@@ -89,6 +100,10 @@ export function shallowEqual(a: any, b: any): boolean {
     }
     return true;
   }
+
+  // Their contents are not own enumerable keys, so a key comparison would call any two of them
+  // equal. Compare by reference (already known to differ).
+  if (isOpaqueBuiltin(a) || isOpaqueBuiltin(b)) return false;
 
   const aKeys = Object.keys(a);
   const bKeys = Object.keys(b);
