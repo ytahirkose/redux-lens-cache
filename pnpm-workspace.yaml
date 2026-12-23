@@ -5,3 +5,10 @@ packages:
 # Supply-chain hardening: `pnpm add` / `pnpm update` only resolve versions published at least
 # 7 days ago (minutes). Frozen-lockfile installs (CI) are not affected.
 minimumReleaseAge: 10080
+
+# Overrides live here (not in package.json "pnpm.overrides"): pnpm 11+ and Dependabot's pnpm only
+# read pnpm-workspace.yaml, and a lockfile regenerated without the override fails
+# `pnpm install --frozen-lockfile` (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH).
+# esbuild >=0.28.1: GHSA-g7r4-m6w7-qqqr (dev server arbitrary file read on Windows, 0.27.3 - 0.28.0).
+overrides:
+  esbuild: '>=0.28.1'

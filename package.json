@@ -2,6 +2,7 @@
   "name": "react-lens-cache-monorepo",
   "private": true,
   "version": "1.6.1",
+  "packageManager": "pnpm@10.34.9",
   "homepage": "https://ytahirkose.github.io/redux-lens-cache/",
   "repository": {
     "type": "git",
@@ -15,10 +16,5 @@
     "typecheck": "pnpm --filter react-lens-cache typecheck",
     "example": "pnpm --filter rtk-app dev",
     "docs:sync": "node scripts/sync-docs.mjs"
-  },
-  "pnpm": {
-    "overrides": {
-      "esbuild": ">=0.28.1"
-    }
   }
 }
