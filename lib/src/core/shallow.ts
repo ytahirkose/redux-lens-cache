@@ -55,9 +55,22 @@ function isOpaqueBuiltin(x: object): boolean {
 }
 
 /**
+ * `true` for arrays and for objects whose prototype is `null` or a root prototype (`Object.prototype`
+ * of this or another realm). Class instances and built-ins such as `Error` or `URL` are not plain.
+ */
+function isPlainLike(x: object): boolean {
+  if (Array.isArray(x)) return true;
+  const proto = Object.getPrototypeOf(x);
+  return proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+/**
  * Shallow equality: `Object.is` on own enumerable keys of objects and on array items.
- * `Date`, `RegExp`, `Map` and `Set` are compared by content; `ArrayBuffer`, `DataView`, `WeakMap`
- * and `WeakSet` by reference; arrays never equal plain objects.
+ * `Date`, `RegExp`, `Map` and `Set` are compared by content, typed arrays by constructor, length
+ * and items; `ArrayBuffer`, `DataView`, `WeakMap` and `WeakSet` by reference. Two different objects
+ * without own enumerable keys are equal only when both are plain (e.g. `{}`), so key-less
+ * instances (`Blob`, `URL`, `Error`, classes with `#private` fields) compare by reference. Arrays
+ * never equal plain objects.
  *
  * @example
  * useSmartSelector((s: RootState) => ({ a: s.x.a, b: s.y.b }), { equalityFn: shallowEqual });
@@ -105,9 +118,24 @@ export function shallowEqual(a: any, b: any): boolean {
   // equal. Compare by reference (already known to differ).
   if (isOpaqueBuiltin(a) || isOpaqueBuiltin(b)) return false;
 
+  // Typed arrays: constructor, length and an index loop (Object.keys would build one string per
+  // item). Items use `Object.is`, as the key comparison did (NaN equals NaN, 0 differs from -0).
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
+    const ta = a as unknown as ArrayLike<unknown>;
+    const tb = b as unknown as ArrayLike<unknown>;
+    if (a.constructor !== b.constructor || ta.length !== tb.length) return false;
+    for (let i = 0; i < ta.length; i++) {
+      if (!Object.is(ta[i], tb[i])) return false;
+    }
+    return true;
+  }
+
   const aKeys = Object.keys(a);
   const bKeys = Object.keys(b);
   if (aKeys.length !== bKeys.length) return false;
+  // No keys to compare: only two plain objects are equal; anything else keeps its data elsewhere.
+  if (aKeys.length === 0 && !(isPlainLike(a) && isPlainLike(b))) return false;
   for (const k of aKeys) {
     if (!hasOwn.call(b, k)) return false;
     if (!Object.is(a[k], b[k])) return false;
