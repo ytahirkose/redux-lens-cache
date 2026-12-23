@@ -2,7 +2,7 @@
 
 > Fine-grained, slice-aware Redux & Redux Toolkit selector library with proxy property tracking (`createProxySelector`), WeakMap/LRU memoization (`createSmartSelector`), normalized entity caching (`createEntityLens`), dispatch telemetry (`getLensMetrics`), and React 18/19 `useSyncExternalStore` support. Zero runtime dependencies.
 
-Package: `react-lens-cache` v1.6.1 (install name `react-lens-cache`; the GitHub repository is named `redux-lens-cache`)
+Package: `react-lens-cache` v1.6.2 (install name `react-lens-cache`; the GitHub repository is named `redux-lens-cache`)
 Repository: https://github.com/ytahirkose/redux-lens-cache
 Demo: https://ytahirkose.github.io/redux-lens-cache/
 License: MIT
@@ -19,7 +19,7 @@ Entrypoint includes `"use client";` at byte 0 for Next.js App Router / RSC compa
 ## Public API
 
 - `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer(opts?)`: Redux store enhancer that updates per-slice versions synchronously during reduction before notifying subscribers. Supports `{ paths?: string[] }` whitelist (other keys share `__other__`).
-- `getLensMetrics(store)`: Returns a defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns zeroed metrics gracefully for stores without the enhancer. One version/count is kept per top-level key ever seen: keep dynamic keys (IDs) nested under a slice, not at the root.
+- `getLensMetrics(store)`: Returns a defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns zeroed metrics gracefully for stores without the enhancer. One version/count is kept per top-level key ever seen: keep dynamic keys (IDs) nested under a slice, not at the root, or pass `applyLensEnhancer({ paths })` so other keys share one version.
 - `resetLensMetrics(store)`: Zeroes `totalDispatches`, `noopDispatches`, `sliceDirtyCounts` (versions untouched, caches stay valid). No-op without the enhancer.
 - `useSmartSelector(selector, opts?)`: React 18/19 `useSyncExternalStore` hook checking slice versions (`slice?: string | readonly string[]`, `shallow?: boolean`, `equalityFn?: (a, b) => boolean`, `sliceCheck?: 'once' | 'always' | 'never'` (dev-only warning when the selector reads slices missing from `slice`; default `'once'`), `stabilityCheck?: 'once' | 'always' | 'never'` (opt-in, dev-only: warns when the selector returns a non-equal result for the same state; default `'never'`), `context?` (custom react-redux context)). Auto-tracks top-level slices via Proxy when `slice` is omitted or `[]`. Uses `<Provider serverState>` for SSR/hydration when set (like `useSelector`). Falls back safely on plain Redux stores. Throws if rendered outside `<Provider>`.
 - `useSmartSelector.withTypes<RootState>()` / `createTypedSmartSelectorHook<RootState>()`: Return a pre-typed hook bound to `RootState`; `slice` is type-checked against its top-level keys.

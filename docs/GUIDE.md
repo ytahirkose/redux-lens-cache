@@ -551,7 +551,7 @@ does not copy the dictionary.
 
 ### Utilities & Debug
 
-- **`shallowEqual(a, b)`**: Shallow equality helper (handles arrays vs objects, `Date`, `RegExp`, `Map`, `Set`, and plain objects).
+- **`shallowEqual(a, b)`**: Shallow equality helper (handles arrays vs objects, `Date`, `RegExp`, `Map`, `Set`, and plain objects; `ArrayBuffer`, `DataView`, `WeakMap` and `WeakSet` compare by reference).
 - **`diffTopLevel(prev, next, paths?)`**: Returns changed own top-level slice keys between two state objects (returns `['__root__']` for primitives and non-plain built-ins).
 - **`LRU<K, V>`**: Standalone bounded LRU cache (`new LRU(limit?, onEvict?)`, `limit` default `200`; non-finite values fall back to `200`) with `.get()`, `.peek()`, `.set()`, `.has()`, `.delete()`, `.clear()`, `.keys()`, `.size`.
 - **`logLastDirty(store, label?)`**: Logs `store.__lens.lastDirty` slice keys for debugging (safely no-ops when `store` or `__lens` is missing).
@@ -597,8 +597,14 @@ Dev warnings and errors from `react-lens-cache` link here.
 - `applyLensEnhancer` keeps a version (and a `getLensMetrics` dirty count) for every top-level key it has
   ever seen, including keys that were removed, so that removals always reach selectors. With
   `combineReducers` / `configureStore` / `combineSlices` the key set is small and fixed. A root reducer
-  whose top-level keys are dynamic (session or entity IDs) grows with every new key: nest them under one
-  slice (`state.sessions[id]`) instead.
+  whose top-level keys are dynamic (session or entity IDs) grows with every new key, by about 100 bytes
+  per key ever seen (measured: 1,000,000 distinct keys ≈ 87 MB of heap). Nest them under one slice
+  (`state.sessions[id]`) instead, or pass `applyLensEnhancer({ paths: [...] })` with your fixed keys:
+  every other top-level key then shares one `__other__` version, so the maps stay bounded.
+- `shallowEqual` (and `shallow: true`) compares objects by their own enumerable keys, like react-redux's
+  `shallowEqual`. A class instance whose data lives in private fields (`#x`) or behind prototype getters
+  has no such keys, so two different instances compare equal. Select plain data, or keep the default
+  `Object.is` equality for such values.
 - `createProxySelector` tracks property reads, `in`, key enumeration and descriptor *shapes*, but not a
   value read through `Object.getOwnPropertyDescriptor(s, k).value` (tracking it would make every
   `Object.keys()` call depend on all values). Read `s[k]` instead.

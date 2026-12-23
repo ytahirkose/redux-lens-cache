@@ -2,7 +2,7 @@
 
 > Fine-grained, slice-aware Redux & Redux Toolkit selector library with proxy property tracking (`createProxySelector`), WeakMap/LRU memoization (`createSmartSelector`), normalized entity caching (`createEntityLens`), dispatch telemetry (`getLensMetrics`), and React 18/19 `useSyncExternalStore` support. Zero runtime dependencies.
 
-Package: `react-lens-cache` v1.6.1 (install name `react-lens-cache`; the GitHub repository is named `redux-lens-cache`)
+Package: `react-lens-cache` v1.6.2 (install name `react-lens-cache`; the GitHub repository is named `redux-lens-cache`)
 Repository: https://github.com/ytahirkose/redux-lens-cache
 Demo: https://ytahirkose.github.io/redux-lens-cache/
 License: MIT
@@ -19,7 +19,7 @@ Entrypoint includes `"use client";` at byte 0 for Next.js App Router / RSC compa
 ## Public API
 
 - `applyLensEnhancer(opts?)` / `applyRTKLensEnhancer(opts?)`: Redux store enhancer that updates per-slice versions synchronously during reduction before notifying subscribers. Supports `{ paths?: string[] }` whitelist (other keys share `__other__`).
-- `getLensMetrics(store)`: Returns a defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns zeroed metrics gracefully for stores without the enhancer. One version/count is kept per top-level key ever seen: keep dynamic keys (IDs) nested under a slice, not at the root.
+- `getLensMetrics(store)`: Returns a defensive snapshot `{ version, totalDispatches, noopDispatches, sliceDirtyCounts, lastDirty }` (`lastDirty` is `string[]`). Returns zeroed metrics gracefully for stores without the enhancer. One version/count is kept per top-level key ever seen: keep dynamic keys (IDs) nested under a slice, not at the root, or pass `applyLensEnhancer({ paths })` so other keys share one version.
 - `resetLensMetrics(store)`: Zeroes `totalDispatches`, `noopDispatches`, `sliceDirtyCounts` (versions untouched, caches stay valid). No-op without the enhancer.
 - `useSmartSelector(selector, opts?)`: React 18/19 `useSyncExternalStore` hook checking slice versions (`slice?: string | readonly string[]`, `shallow?: boolean`, `equalityFn?: (a, b) => boolean`, `sliceCheck?: 'once' | 'always' | 'never'` (dev-only warning when the selector reads slices missing from `slice`; default `'once'`), `stabilityCheck?: 'once' | 'always' | 'never'` (opt-in, dev-only: warns when the selector returns a non-equal result for the same state; default `'never'`), `context?` (custom react-redux context)). Auto-tracks top-level slices via Proxy when `slice` is omitted or `[]`. Uses `<Provider serverState>` for SSR/hydration when set (like `useSelector`). Falls back safely on plain Redux stores. Throws if rendered outside `<Provider>`.
 - `useSmartSelector.withTypes<RootState>()` / `createTypedSmartSelectorHook<RootState>()`: Return a pre-typed hook bound to `RootState`; `slice` is type-checked against its top-level keys.
@@ -666,7 +666,7 @@ does not copy the dictionary.
 
 ### Utilities & Debug
 
-- **`shallowEqual(a, b)`**: Shallow equality helper (handles arrays vs objects, `Date`, `RegExp`, `Map`, `Set`, and plain objects).
+- **`shallowEqual(a, b)`**: Shallow equality helper (handles arrays vs objects, `Date`, `RegExp`, `Map`, `Set`, and plain objects; `ArrayBuffer`, `DataView`, `WeakMap` and `WeakSet` compare by reference).
 - **`diffTopLevel(prev, next, paths?)`**: Returns changed own top-level slice keys between two state objects (returns `['__root__']` for primitives and non-plain built-ins).
 - **`LRU<K, V>`**: Standalone bounded LRU cache (`new LRU(limit?, onEvict?)`, `limit` default `200`; non-finite values fall back to `200`) with `.get()`, `.peek()`, `.set()`, `.has()`, `.delete()`, `.clear()`, `.keys()`, `.size`.
 - **`logLastDirty(store, label?)`**: Logs `store.__lens.lastDirty` slice keys for debugging (safely no-ops when `store` or `__lens` is missing).
@@ -712,8 +712,14 @@ Dev warnings and errors from `react-lens-cache` link here.
 - `applyLensEnhancer` keeps a version (and a `getLensMetrics` dirty count) for every top-level key it has
   ever seen, including keys that were removed, so that removals always reach selectors. With
   `combineReducers` / `configureStore` / `combineSlices` the key set is small and fixed. A root reducer
-  whose top-level keys are dynamic (session or entity IDs) grows with every new key: nest them under one
-  slice (`state.sessions[id]`) instead.
+  whose top-level keys are dynamic (session or entity IDs) grows with every new key, by about 100 bytes
+  per key ever seen (measured: 1,000,000 distinct keys ≈ 87 MB of heap). Nest them under one slice
+  (`state.sessions[id]`) instead, or pass `applyLensEnhancer({ paths: [...] })` with your fixed keys:
+  every other top-level key then shares one `__other__` version, so the maps stay bounded.
+- `shallowEqual` (and `shallow: true`) compares objects by their own enumerable keys, like react-redux's
+  `shallowEqual`. A class instance whose data lives in private fields (`#x`) or behind prototype getters
+  has no such keys, so two different instances compare equal. Select plain data, or keep the default
+  `Object.is` equality for such values.
 - `createProxySelector` tracks property reads, `in`, key enumeration and descriptor *shapes*, but not a
   value read through `Object.getOwnPropertyDescriptor(s, k).value` (tracking it would make every
   `Object.keys()` call depend on all values). Read `s[k]` instead.

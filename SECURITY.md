@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `1.6.x` | Yes (latest: 1.6.1) |
+| `1.6.x` | Yes (latest: 1.6.2) |
 | `1.5.x` | Security fixes only |
 | `< 1.5` | No        |
 
@@ -27,7 +27,8 @@ range would be a semver-major change.
 ## Release integrity
 
 Releases are published by the `release.yml` GitHub Actions workflow from a `v*` tag, through npm
-trusted publishing (OIDC) with a provenance attestation, so no long-lived npm token is stored in the
+trusted publishing (OIDC) with a provenance attestation (1.6.1 and earlier were published manually
+and carry registry signatures but no provenance), so no long-lived npm token is stored in the
 repository. Verify with `npm audit signatures` or the provenance badge on npmjs.com. GitHub Actions are
 pinned by commit SHA, and dependency updates wait 7 days (Dependabot cooldown, pnpm
 `minimumReleaseAge`).
@@ -35,7 +36,7 @@ pinned by commit SHA, and dependency updates wait 7 days (Dependabot cooldown, p
 ## Security Model & Guarantees
 
 - **Zero runtime dependencies:** Reduces supply-chain attack surface to zero third-party runtime packages.
-- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known vulnerabilities as of 1.6.1. CI checks the package with `publint` and `@arethetypeswrong/cli`, smoke-tests the built package on Node 18, and tests the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8).
+- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known vulnerabilities as of 1.6.2. CI checks the package with `publint` and `@arethetypeswrong/cli`, smoke-tests the built package on Node 18, and tests the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8).
 - **No network, filesystem, eval, or dynamic code execution:** Pure in-memory selector caching and React/Redux state tracking.
 - **Prototype pollution defenses:**
   - `createEntityLens` uses `Object.prototype.hasOwnProperty.call` on both slice lookup and entity ID lookup, preventing phantom hits for `toString`, `constructor`, or `__proto__`.
@@ -49,7 +50,7 @@ pinned by commit SHA, and dependency updates wait 7 days (Dependabot cooldown, p
   - `createProxySelector` exposes read-only Proxies (`set`, `deleteProperty` and `defineProperty` traps throw a descriptive `TypeError`) and unwraps returned proxies. Frozen/sealed objects are wrapped with empty shadow targets that are filled lazily, one property at a time, only when the selector inspects descriptors (e.g. enumerates the object); state is never mutated, and a plain property read copies nothing.
 - **Bounded memory & GC hygiene:**
   - `LRU`, `createSmartSelector` (`'lru'`), `createEntityLens`, and `createProxySelector` (`'lru'`) enforce bounded capacities.
-  - `applyLensEnhancer` keeps one version and one dirty count per top-level key it has ever seen (removed keys are kept so selectors always notice the removal). Bounded for fixed root reducers (`combineReducers`, `configureStore`, `combineSlices`); a root reducer with ever-changing top-level keys grows with every new key, so nest dynamic keys under one slice.
+  - `applyLensEnhancer` keeps one version and one dirty count per top-level key it has ever seen (removed keys are kept so selectors always notice the removal). Bounded for fixed root reducers (`combineReducers`, `configureStore`, `combineSlices`); a root reducer with ever-changing top-level keys grows with every new key (about 100 bytes per key), so nest dynamic keys under one slice or pass `applyLensEnhancer({ paths })`, which keeps every other key under one shared version.
   - `'weakmap'` modes use `WeakMap` references so discarded state objects can be garbage collected. In `createSmartSelector({ memoize: 'weakmap' })`, branches for primitive-only arguments (or a custom `key` returning primitives) are kept in a `Map` that is not size-bounded; use `'lru'` for unbounded primitive key spaces.
   - Unique Symbols use `WeakMap` on ES2023+ runtimes and fall back to per-selector Maps cleared by `clearCache()` on legacy ES2020 runtimes.
 - **Dev logging caveat:** `LensProvider` `dev={{ log: true }}` is opt-in and logs dirty slice **keys** (never slice values) via `console.log`. Keep it disabled in production builds.
