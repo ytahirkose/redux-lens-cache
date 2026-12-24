@@ -129,6 +129,12 @@ describe('1.6.2: typed arrays compare by constructor, length and items', () => {
     expect(shallowEqual(new Uint8Array([1]), [1])).toBe(false);
   });
 
+  it('DataViews from another realm compare by reference', () => {
+    const [x, y] = vm.runInNewContext('[new DataView(new ArrayBuffer(1)), new DataView(new ArrayBuffer(2))]');
+    expect(shallowEqual(x, y)).toBe(false);
+    expect(shallowEqual(x, x)).toBe(true);
+  });
+
   it('compares 5,000,000 items without building index keys (coarse perf bound)', () => {
     const a = new Uint8Array(5_000_000).fill(7);
     const b = new Uint8Array(5_000_000).fill(7);

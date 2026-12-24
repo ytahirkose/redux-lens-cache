@@ -124,6 +124,8 @@ export function shallowEqual(a: any, b: any): boolean {
     if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
     const ta = a as unknown as ArrayLike<unknown>;
     const tb = b as unknown as ArrayLike<unknown>;
+    // A DataView has no `length` (a cross-realm one also fails `instanceof DataView` above).
+    if (ta.length === undefined || tb.length === undefined) return false;
     if (a.constructor !== b.constructor || ta.length !== tb.length) return false;
     for (let i = 0; i < ta.length; i++) {
       if (!Object.is(ta[i], tb[i])) return false;

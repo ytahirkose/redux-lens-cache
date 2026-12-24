@@ -563,7 +563,7 @@ dispatchTransition(dispatch, [setSearchFilter(nextQuery), setPage(1)]);
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `slice` | `string \| readonly string[]` | auto-tracked | Top-level slice key(s) to subscribe to (an empty array also means auto-tracking). Typed hooks check the keys against `RootState` |
-| `shallow` | `boolean` | `false` | Compare selected object/array with `shallowEqual` |
+| `shallow` | `boolean` | `false` | Compare selected object/array with `shallowEqual`. Objects without own keys that are not plain (`URL`, `Blob`, `Error`, `#private` classes) compare by reference, so a selector that creates one on every call (`s => new URL(s.a.url)`) returns a new value after each change of its slice; with an effect that depends on it and sets state, that can loop. Select the primitive and build the instance with `useMemo`, or memoize the selector |
 | `equalityFn` | `(a: T, b: T) => boolean` | `Object.is` | Custom equality function |
 | `sliceCheck` | `'once' \| 'always' \| 'never'` | `'once'` | Dev-only (skipped when `NODE_ENV === 'production'`): warns when the selector reads top-level slices that `slice` does not list. Such a component would silently miss updates |
 | `stabilityCheck` | `'once' \| 'always' \| 'never'` | `'never'` | Opt-in, dev-only: calls the selector a second time with the same state and warns if the results are not equal (by `equalityFn`/`shallow`) |
