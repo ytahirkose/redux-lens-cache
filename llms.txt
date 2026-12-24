@@ -2,7 +2,7 @@
 
 > Fine-grained, slice-aware Redux & Redux Toolkit selector library with proxy property tracking (`createProxySelector`), WeakMap/LRU memoization (`createSmartSelector`), normalized entity caching (`createEntityLens`), dispatch telemetry (`getLensMetrics`), and React 18/19 `useSyncExternalStore` support. Zero runtime dependencies.
 
-Package: `react-lens-cache` v1.6.2 (install name `react-lens-cache`; the GitHub repository is named `redux-lens-cache`)
+Package: `react-lens-cache` v1.6.3 (install name `react-lens-cache`; the GitHub repository is named `redux-lens-cache`)
 Repository: https://github.com/ytahirkose/redux-lens-cache
 Demo: https://ytahirkose.github.io/redux-lens-cache/
 License: MIT

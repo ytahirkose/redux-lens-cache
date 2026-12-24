@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>react-lens-cache v1.6.2 — Interactive Redux Slice, Entity Lens &amp; LRU Playground</title>
+  <title>react-lens-cache v1.6.3 — Interactive Redux Slice, Entity Lens &amp; LRU Playground</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -133,7 +133,7 @@
     }
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
       gap: 18px;
       margin-bottom: 22px;
     }
@@ -331,6 +331,9 @@
       border-bottom: 1px solid rgba(38, 51, 94, 0.65);
     }
     .sample-table th { color: var(--muted); font-weight: 600; }
+    @media (max-width: 640px) {
+      .sample-table { display: block; overflow-x: auto; }
+    }
   </style>
   <script type="importmap">
     {
@@ -349,7 +352,7 @@
   <div class="container">
     <header>
       <div>
-        <h1>react-lens-cache v1.6.2</h1>
+        <h1>react-lens-cache v1.6.3</h1>
         <p class="subtitle">Side-by-side Redux selector recomputation benchmark, <code>createEntityLens</code> 5,000-row stress test &amp; interactive <code>createSmartSelector</code> LRU Inspector</p>
       </div>
       <div class="badges">
@@ -539,8 +542,8 @@
         { label: './dist/index.js', path: './dist/index.js' },
         { label: '../lib/dist/index.js', path: '../lib/dist/index.js' },
         {
-          label: 'esm.sh/react-lens-cache@1.6.2',
-          path: 'https://esm.sh/react-lens-cache@1.6.2?external=react,react-dom,react-redux,redux'
+          label: 'esm.sh/react-lens-cache@1.6.3',
+          path: 'https://esm.sh/react-lens-cache@1.6.3?external=react,react-dom,react-redux,redux'
         }
       ];
 

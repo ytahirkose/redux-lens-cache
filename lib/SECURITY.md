@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `1.6.x` | Yes (latest: 1.6.2) |
+| `1.6.x` | Yes (latest: 1.6.3) |
 | `1.5.x` | Security fixes only |
 | `< 1.5` | No        |
 
@@ -36,7 +36,7 @@ pinned by commit SHA, and dependency updates wait 7 days (Dependabot cooldown, p
 ## Security Model & Guarantees
 
 - **Zero runtime dependencies:** Reduces supply-chain attack surface to zero third-party runtime packages.
-- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known vulnerabilities as of 1.6.2. CI checks the package with `publint` and `@arethetypeswrong/cli`, smoke-tests the built package on Node 18, and tests the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8).
+- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known vulnerabilities as of 1.6.3. CI checks the package with `publint` and `@arethetypeswrong/cli`, smoke-tests the built package on Node 18, and tests the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8).
 - **No network, filesystem, eval, or dynamic code execution:** Pure in-memory selector caching and React/Redux state tracking.
 - **Prototype pollution defenses:**
   - `createEntityLens` uses `Object.prototype.hasOwnProperty.call` on both slice lookup and entity ID lookup, preventing phantom hits for `toString`, `constructor`, or `__proto__`.

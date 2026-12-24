@@ -538,7 +538,9 @@ getters, are not unwrapped, so return plain objects and arrays, or IDs.
 Inside the selector, tracked objects are proxies: comparisons with references from *outside* the
 selector do not match (`s.items.indexOf(rawItem)` is `-1`, `s.items.find(...) === rawItem` is `false`,
 `s.items.includes(rawItem)` is `false`). Compare IDs instead. Comparing two values that both come from
-the state (`s.selected === s.items[0]`) works.
+the state (`s.selected === s.items[0]`) gives the right answer, but the comparison itself is not tracked:
+if `s.selected` later points to another object whose fields *read by the selector* are equal, the cached
+result is reused. Compare IDs (`s.selected.id === item.id`) so that the change is seen.
 
 Frozen or sealed state (Immer/RTK) is wrapped lazily: reading one entry of a large frozen dictionary
 does not copy the dictionary.

@@ -83,24 +83,36 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
 
       let ready = false;
 
+      // State the versions describe. Redux DevTools serves other states without running the reducer
+      // (time travel, import), see `getState` below.
+      let trackedState: unknown;
+
+      const recordChange = (prev: unknown, next: unknown): string[] => {
+        meta.version++;
+        const dirty = diffTopLevel(prev, next, pathList);
+        if (paths && otherKeysChanged(prev, next, paths)) {
+          dirty.push(OTHER_SLICES_KEY);
+        }
+        meta.lastDirty = new Set(dirty);
+        for (const k of dirty) bump(meta, k);
+        if (!meta.lastDirty.has(ROOT_KEY)) bump(meta, ROOT_KEY);
+        return dirty;
+      };
+
       const wrapReducer = <P>(targetReducer: Reducer<S, A, P>): Reducer<S, A, P> => {
         return (state: S | P | undefined, action: A): S => {
           const nextState = targetReducer(state, action);
+          const prevTracked = trackedState;
+          trackedState = nextState;
           if (!ready) return nextState;
           metrics.totalDispatches++;
-          // Update slice versions synchronously during reduction BEFORE Redux notifies subscribers
-          if (!Object.is(nextState, state)) {
-            meta.version++;
-            const dirty = diffTopLevel(state, nextState, pathList);
-            if (paths && otherKeysChanged(state, nextState, paths)) {
-              dirty.push(OTHER_SLICES_KEY);
-            }
-            meta.lastDirty = new Set(dirty);
-            for (const k of dirty) {
-              bump(meta, k);
+          // Compared with the state last served, not with `state`: DevTools continues from another
+          // one after time travel, and recomputes from `undefined` on import / reset.
+          // Versions are updated synchronously during reduction, BEFORE Redux notifies subscribers.
+          if (!Object.is(nextState, prevTracked)) {
+            for (const k of recordChange(prevTracked, nextState)) {
               metrics.sliceDirtyCounts.set(k, (metrics.sliceDirtyCounts.get(k) ?? 0) + 1);
             }
-            if (!meta.lastDirty.has(ROOT_KEY)) bump(meta, ROOT_KEY);
           } else {
             metrics.noopDispatches++;
             if (meta.lastDirty.size > 0) {
@@ -115,6 +127,17 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
       const store = createStore(wrapReducer(reducer), preloadedState) as StoreWithLens<S, A>;
       ready = true;
       store.__lens = meta;
+
+      const baseGetState = store.getState;
+      store.getState = () => {
+        const state = baseGetState();
+        if (!Object.is(state, trackedState)) {
+          const prev = trackedState;
+          trackedState = state;
+          recordChange(prev, state);
+        }
+        return state;
+      };
 
       const baseReplaceReducer = store.replaceReducer;
       store.replaceReducer = (nextReducer: Reducer<S, A, S>) => {

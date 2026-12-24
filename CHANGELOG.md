@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-24
+
+### Fixed
+- **`useSmartSelector` showed stale values after time travel in Redux DevTools** (jumping to, or importing, a state), until the next action. Slice versions now also follow states that the store serves without running the reducer. Apps without DevTools were not affected.
+
+### Documentation
+- `createProxySelector`: comparing two objects from the state (`t === s.active`) is not tracked; compare IDs.
+
 ## [1.6.2] - 2026-12-23
 
 ### Fixes
