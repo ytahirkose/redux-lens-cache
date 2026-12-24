@@ -37,7 +37,7 @@ jobs:
         cache: pnpm
 
     - name: Install dependencies
-      run: pnpm install --frozen-lockfile
+      run: pnpm install --frozen-lockfile --ignore-scripts
 
     - name: Type check (library + tests)
       run: |
@@ -99,7 +99,7 @@ jobs:
         cache: pnpm
 
     - name: Install & build
-      run: pnpm install --frozen-lockfile && pnpm run build
+      run: pnpm install --frozen-lockfile --ignore-scripts && pnpm run build
 
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
@@ -129,7 +129,7 @@ jobs:
         cache: pnpm
 
     - name: Install dependencies
-      run: pnpm install --frozen-lockfile
+      run: pnpm install --frozen-lockfile --ignore-scripts
 
     - name: Install React 18 + react-redux 8
       run: pnpm --filter react-lens-cache add -D react@18 react-dom@18 @types/react@18 @types/react-dom@18 react-redux@8
@@ -158,7 +158,7 @@ jobs:
 
     - name: Build and pack
       run: |
-        pnpm install --frozen-lockfile
+        pnpm install --frozen-lockfile --ignore-scripts
         pnpm run build
         cd lib && npm pack --pack-destination "$RUNNER_TEMP"
 
@@ -200,7 +200,7 @@ jobs:
 
     - name: Build and pack
       run: |
-        pnpm install --frozen-lockfile
+        pnpm install --frozen-lockfile --ignore-scripts
         pnpm run build
         cd lib && npm pack --pack-destination "$RUNNER_TEMP"
 

@@ -117,10 +117,10 @@ const metrics = getLensMetrics(store);
 
 ## AI Agent & Trust Files
 
-- **[`llms.txt`](./llms.txt)** — exported at `react-lens-cache/llms.txt`; **[`llms-full.txt`](./llms-full.txt)** (llms.txt + full guide) at `react-lens-cache/llms-full.txt`
-- **[`AGENTS.md`](./AGENTS.md)** — repository conventions, commands, and invariants
-- **[`SECURITY.md`](./SECURITY.md)** — supported versions, vulnerability reporting, and security model
-- **[`skills/react-lens-cache/SKILL.md`](./skills/react-lens-cache/SKILL.md)** — agent skill guide & recipes
+- **[`llms.txt`](https://github.com/ytahirkose/redux-lens-cache/blob/main/llms.txt)** — exported at `react-lens-cache/llms.txt`; **[`llms-full.txt`](https://github.com/ytahirkose/redux-lens-cache/blob/main/llms-full.txt)** (llms.txt + full guide) at `react-lens-cache/llms-full.txt`
+- **[`AGENTS.md`](https://github.com/ytahirkose/redux-lens-cache/blob/main/AGENTS.md)** — repository conventions, commands, and invariants
+- **[`SECURITY.md`](https://github.com/ytahirkose/redux-lens-cache/blob/main/SECURITY.md)** — supported versions, vulnerability reporting, and security model
+- **[`skills/react-lens-cache/SKILL.md`](https://github.com/ytahirkose/redux-lens-cache/blob/main/skills/react-lens-cache/SKILL.md)** — agent skill guide & recipes
 
 ## Documentation & Links
 

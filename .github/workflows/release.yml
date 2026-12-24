@@ -54,7 +54,12 @@ jobs:
         # No `cache:` here: release builds never restore a cache another workflow could write.
 
     - name: Install
-      run: pnpm install --frozen-lockfile
+      run: pnpm install --frozen-lockfile --ignore-scripts
+
+    - name: Docs mirror is in sync (pnpm docs:sync)
+      run: |
+        pnpm run docs:sync
+        git diff --exit-code
 
     - name: Verify (type checks, lint, tests, build, dist smoke)
       working-directory: lib
@@ -65,12 +70,15 @@ jobs:
       run: |
         mkdir -p "$RUNNER_TEMP/pkg"
         npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pkg"
+        cd "$RUNNER_TEMP/pkg" && sha256sum *.tgz > SHA256SUMS
         ls -l "$RUNNER_TEMP/pkg"
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: npm-tarball
-        path: ${{ runner.temp }}/pkg/*.tgz
+        path: |
+          ${{ runner.temp }}/pkg/*.tgz
+          ${{ runner.temp }}/pkg/SHA256SUMS
         if-no-files-found: error
         retention-days: 7
 
@@ -97,15 +105,21 @@ jobs:
         npm --version
         node -e "const [a,b,c]=require('child_process').execSync('npm --version').toString().trim().split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm >= 11.5.1 required for trusted publishing'); process.exit(1); }"
 
-    - name: Tarball matches tag; skip if already published
+    - name: Verify tarball checksum and tag; skip if already published
       id: check
       env:
         TAG: ${{ github.ref_name }}
       run: |
+        cd pkg && sha256sum -c SHA256SUMS && cd ..
         TGZ="$(ls pkg/*.tgz)"
         NAME="$(tar -xOzf "$TGZ" package/package.json | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).name))")"
         VERSION="$(tar -xOzf "$TGZ" package/package.json | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).version))")"
         if [ "$TAG" != "v$VERSION" ]; then echo "::error::Tag $TAG does not match tarball version $VERSION"; exit 1; fi
+        if echo "$VERSION" | grep -q '-'; then
+          echo "npm_tag=next" >> "$GITHUB_OUTPUT"
+        else
+          echo "npm_tag=latest" >> "$GITHUB_OUTPUT"
+        fi
         echo "tgz=$TGZ" >> "$GITHUB_OUTPUT"
         if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
           echo "::notice::$NAME@$VERSION is already on npm; skipping publish"
@@ -118,4 +132,5 @@ jobs:
       if: steps.check.outputs.skip == 'false'
       env:
         TGZ: ${{ steps.check.outputs.tgz }}
-      run: npm publish "$TGZ" --provenance --access public --ignore-scripts
+        NPM_TAG: ${{ steps.check.outputs.npm_tag }}
+      run: npm publish "$TGZ" --tag "$NPM_TAG" --provenance --access public --ignore-scripts
