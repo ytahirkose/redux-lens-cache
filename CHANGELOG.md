@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-12-25
+
+### Documentation
+- Streamlined `README.md` for concise scannability and synced `lib/` documentation mirror.
+
 ## [1.6.4] - 2026-12-25
 
 ### Changed
