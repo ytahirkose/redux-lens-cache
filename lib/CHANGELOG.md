@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.6.4] - 2026-12-25
+
+### Changed
+- Hardened GitHub Actions workflows: split `deploy-demo.yml` into unprivileged `build` and privileged `deploy` jobs, added `--ignore-scripts` to `pnpm install`, and added `docs:sync`, tarball `SHA256SUMS`, and prerelease `--tag next` handling to `release.yml`.
+- Converted relative README doc links to absolute GitHub URLs and synced `lib/` documentation mirror.
+
 ## [1.6.3] - 2026-12-24
 
 ### Fixed
