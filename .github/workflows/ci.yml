@@ -80,6 +80,10 @@ jobs:
     - name: Build example app
       run: pnpm --filter rtk-app build
 
+    - name: Audit dependencies
+      if: matrix.node-version == '24.x'
+      run: pnpm audit --audit-level=high
+
   node-18-dist:
     # engines.node is ">=18". The dev toolchain (vitest 4) needs Node 20+, so the package is built
     # on Node 22 and the built dist is smoke-tested on Node 18.

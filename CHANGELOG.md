@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.6.6] - 2026-12-25
+
+### Release Integrity
+- Fix relative tarball path (`./$TGZ`) for npm 11 OIDC Trusted Publishing with SLSA provenance.
+- Add `pnpm audit --audit-level=high` to CI and document releases in `RELEASING.md`.
+
 ## [1.6.5] - 2026-12-25
 
 ### Documentation

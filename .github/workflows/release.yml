@@ -133,4 +133,4 @@ jobs:
       env:
         TGZ: ${{ steps.check.outputs.tgz }}
         NPM_TAG: ${{ steps.check.outputs.npm_tag }}
-      run: npm publish "$TGZ" --tag "$NPM_TAG" --provenance --access public --ignore-scripts
+      run: npm publish "./$TGZ" --tag "$NPM_TAG" --provenance --access public --ignore-scripts
