@@ -56,6 +56,9 @@ jobs:
     - name: Install
       run: pnpm install --frozen-lockfile --ignore-scripts
 
+    - name: Audit dependencies
+      run: pnpm audit --audit-level=high
+
     - name: Docs mirror is in sync (pnpm docs:sync)
       run: |
         pnpm run docs:sync

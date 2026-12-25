@@ -50,8 +50,18 @@ interface TrackNode {
   descs?: Map<PropertyKey, DescRecord>;
   hasProto?: boolean;
   proto?: object | null;
-  /** True when the proxied object itself was returned to the caller (reference identity matters). */
+  /** True when the proxied object itself reached the caller (reference identity matters). */
   compareRef?: boolean;
+  /** True when the same object was read at more than one place in the state. */
+  shared?: boolean;
+  isArray?: boolean;
+}
+
+interface Tracked {
+  proxy: object;
+  node: TrackNode;
+  /** Already read from some property. */
+  placed: boolean;
 }
 
 function isEmptyNode(node: TrackNode): boolean {
@@ -68,6 +78,8 @@ interface CacheRecord<R> {
   root?: unknown;
   rootProxyable: boolean;
   node: TrackNode;
+  /** Every object tracked by this evaluation, to notice when a tracked object moved elsewhere. */
+  nodes?: WeakMap<object, TrackNode>;
   result: R;
 }
 
@@ -89,32 +101,36 @@ function createLazyShadow(orig: object): object {
   return Object.create(proto);
 }
 
-function readOnlyError(op: string, prop: PropertyKey): TypeError {
+function readOnlyError(op: string, prop?: PropertyKey): TypeError {
   return new TypeError(
-    `[react-lens-cache] createProxySelector: cannot ${op} property ${String(prop)} - state is ` +
+    `[react-lens-cache] createProxySelector: cannot ${op}${prop === undefined ? '' : ` property ${String(prop)}`} - state is ` +
       'read-only inside selectors. Copy before mutating (e.g. `[...s.items].sort()`, `{ ...s.user }`). ' +
       `See ${TROUBLESHOOTING_URL}`
   );
 }
 
+/**
+ * `true` when every read recorded in `node` gives the same answer on `next`.
+ *
+ * Selectors may compare two state objects (`s.selected === s.items[0]`), which a proxy cannot see.
+ * The result is therefore only reused while tracked objects keep their identity relations: an
+ * object read at two places must not change, and two different ones must not become the same.
+ */
 function isNodeUnchanged(
   node: TrackNode,
   next: unknown,
-  visited: Map<TrackNode, Set<object>>,
+  nodes: WeakMap<object, TrackNode> | undefined,
+  visited: Map<object, TrackNode>,
   isRoot = false
 ): boolean {
   if (!isPlainObjectOrArray(next)) return false;
   if (node.compareRef) return false;
   if (!isRoot && isEmptyNode(node)) return false;
+  if (Array.isArray(next) !== node.isArray) return false;
 
-  let seenForNode = visited.get(node);
-  if (seenForNode) {
-    if (seenForNode.has(next)) return true;
-    seenForNode.add(next);
-  } else {
-    seenForNode = new Set<object>([next]);
-    visited.set(node, seenForNode);
-  }
+  const seenAs = visited.get(next);
+  if (seenAs) return seenAs === node;
+  visited.set(next, node);
 
   if (node.hasProto && Object.getPrototypeOf(next) !== node.proto) {
     return false;
@@ -162,7 +178,10 @@ function isNodeUnchanged(
       const nextVal = Reflect.get(next, prop);
       if (Object.is(nextVal, rec.value)) continue;
       if (rec.child && isPlainObjectOrArray(nextVal)) {
-        if (!isNodeUnchanged(rec.child, nextVal, visited)) return false;
+        // A cycle back to an object that is already being compared.
+        if (visited.get(nextVal) === rec.child) continue;
+        if (rec.child.shared || nodes?.has(nextVal)) return false;
+        if (!isNodeUnchanged(rec.child, nextVal, nodes, visited)) return false;
         continue;
       }
       return false;
@@ -172,29 +191,75 @@ function isNodeUnchanged(
   return true;
 }
 
+/** `'map'` / `'set'` for plain `Map`s and `Set`s, which can be copied (subclasses cannot). */
+function collectionKind(x: object): 'map' | 'set' | undefined {
+  try {
+    const proto = Object.getPrototypeOf(x);
+    // `has` throws unless `x` really is one (e.g. for `Object.create(Map.prototype)`).
+    if (proto === Map.prototype) return Map.prototype.has.call(x, 0), 'map';
+    if (proto === Set.prototype) return Set.prototype.has.call(x, 0), 'set';
+  } catch {
+    // Not a collection, or a revoked proxy: opaque.
+  }
+  return undefined;
+}
+
+/**
+ * Class instances cannot be copied, so tracked objects stored in their fields stay proxies.
+ * Mark those objects, so that the instance is rebuilt when one of them is replaced.
+ */
+function markInstanceFields(
+  instance: object,
+  proxyToOrig: WeakMap<object, object>,
+  origToNode: WeakMap<object, TrackNode>
+): void {
+  try {
+    for (const key of Object.keys(instance)) {
+      const field: unknown = Object.getOwnPropertyDescriptor(instance, key)?.value;
+      const orig = typeof field === 'object' && field !== null ? proxyToOrig.get(field) : undefined;
+      const node = orig && origToNode.get(orig);
+      if (node) node.compareRef = true;
+    }
+  } catch {
+    // Revoked proxy: opaque.
+  }
+}
+
 function containsProxy(
   value: unknown,
   proxyToOrig: WeakMap<object, object>,
+  origToNode: WeakMap<object, TrackNode>,
   rawObjects: WeakSet<object>,
   seen: WeakSet<object>
 ): boolean {
   if (typeof value !== 'object' || value === null) return false;
   const obj = value as object;
   if (proxyToOrig.has(obj)) return true;
-  if (rawObjects.has(obj) || seen.has(obj) || !isPlainObjectOrArray(obj)) return false;
+  if (rawObjects.has(obj) || seen.has(obj)) return false;
   seen.add(obj);
-  if (Array.isArray(obj)) {
-    for (let i = 0; i < obj.length; i++) {
-      if (!Object.prototype.hasOwnProperty.call(obj, i)) continue;
-      if (containsProxy(obj[i], proxyToOrig, rawObjects, seen)) return true;
+  const check = (v: unknown): boolean => containsProxy(v, proxyToOrig, origToNode, rawObjects, seen);
+  if (!isPlainObjectOrArray(obj)) {
+    const kind = collectionKind(obj);
+    if (kind === 'map') {
+      for (const [k, v] of obj as unknown as Map<unknown, unknown>) if (check(k) || check(v)) return true;
+    } else if (kind === 'set') {
+      for (const v of obj as unknown as Set<unknown>) if (check(v)) return true;
+    } else {
+      markInstanceFields(obj, proxyToOrig, origToNode);
     }
     return false;
   }
-  const keys = Object.keys(obj);
-  for (let i = 0; i < keys.length; i++) {
-    const desc = Object.getOwnPropertyDescriptor(obj, keys[i]);
+  if (Array.isArray(obj)) {
+    for (let i = 0; i < obj.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(obj, i)) continue;
+      if (check(obj[i])) return true;
+    }
+    return false;
+  }
+  for (const key of Reflect.ownKeys(obj)) {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
     if (!desc || 'get' in desc || 'set' in desc) continue;
-    if (containsProxy(desc.value, proxyToOrig, rawObjects, seen)) return true;
+    if (check(desc.value)) return true;
   }
   return false;
 }
@@ -206,7 +271,9 @@ function unwrapResult<T>(
   rawObjects: WeakSet<object>,
   inProgress: WeakMap<object, object>
 ): T {
-  if (typeof value !== 'object' || value === null) return value;
+  // Parts without tracked objects are returned as they are: they may be state objects (read out of a
+  // `Map`, for example), whose identity matters.
+  if (!containsProxy(value, proxyToOrig, origToNode, rawObjects, new WeakSet())) return value;
   const obj = value as unknown as object;
   if (proxyToOrig.has(obj)) {
     const orig = proxyToOrig.get(obj)!;
@@ -214,26 +281,36 @@ function unwrapResult<T>(
     if (node) node.compareRef = true;
     return orig as T;
   }
-  if (rawObjects.has(obj)) return value;
   if (inProgress.has(obj)) return inProgress.get(obj) as T;
-  if (!isPlainObjectOrArray(obj)) return value;
+  const unwrap = <V>(v: V): V => unwrapResult(v, proxyToOrig, origToNode, rawObjects, inProgress);
+  const kind = collectionKind(obj);
+  if (kind === 'map') {
+    const copy = new Map<unknown, unknown>();
+    inProgress.set(obj, copy);
+    for (const [k, v] of obj as unknown as Map<unknown, unknown>) copy.set(unwrap(k), unwrap(v));
+    return copy as unknown as T;
+  }
+  if (kind === 'set') {
+    const copy = new Set<unknown>();
+    inProgress.set(obj, copy);
+    for (const v of obj as unknown as Set<unknown>) copy.add(unwrap(v));
+    return copy as unknown as T;
+  }
 
   if (Array.isArray(obj)) {
     const copy = new Array(obj.length);
     inProgress.set(obj, copy);
     for (let i = 0; i < obj.length; i++) {
       if (!Object.prototype.hasOwnProperty.call(obj, i)) continue;
-      copy[i] = unwrapResult(obj[i], proxyToOrig, origToNode, rawObjects, inProgress);
+      copy[i] = unwrap(obj[i]);
     }
     return copy as unknown as T;
   }
 
-  const keys = Object.keys(obj);
   const proto = Object.getPrototypeOf(obj);
   const copy: Record<string, unknown> = Object.create(proto);
   inProgress.set(obj, copy);
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
+  for (const k of Reflect.ownKeys(obj)) {
     const desc = Object.getOwnPropertyDescriptor(obj, k);
     if (!desc) continue;
     if ('get' in desc || 'set' in desc) {
@@ -241,7 +318,7 @@ function unwrapResult<T>(
       continue;
     }
     Object.defineProperty(copy, k, {
-      value: unwrapResult(desc.value, proxyToOrig, origToNode, rawObjects, inProgress),
+      value: unwrap(desc.value),
       writable: desc.writable,
       enumerable: desc.enumerable,
       configurable: desc.configurable
@@ -251,15 +328,15 @@ function unwrapResult<T>(
 }
 
 /**
- * Creates a proxy-tracked memoized selector (`proxy-memoize` parity) that records only the nested
- * properties actually read during execution. When unrelated sibling keys or high-frequency
- * streaming buffers mutate, the memoized result is reused without recomputation.
+ * Memoized selector that records the nested properties it reads and reuses its result until one
+ * of them changes, even when sibling fields do (e.g. a streaming buffer in the same slice).
  *
  * Safely handles frozen/sealed objects (RTK/Immer state; wrapped lazily, without copying),
  * cycles, arrays, `in`/`Object.keys`, `Map`/`Set`/`Date`/`RegExp`/class instances (treated as
  * atomic values), and throwing selectors. State is read-only inside the selector. Comparing
  * tracked values with references from outside the selector (`indexOf(raw)`, `=== raw`) does not
- * match, because tracked objects are proxies during evaluation: compare IDs instead.
+ * match, because tracked objects are proxies during evaluation: compare IDs instead. Return plain
+ * data (`Map` and `Set` included), not functions or class instances that hold state objects.
  * `maxSize` values that are not finite fall back to `10`.
  *
  * @example
@@ -291,23 +368,30 @@ export function createProxySelector<S, R>(
   let lastPrimitiveInput: unknown;
   let lastPrimitiveResult: R | undefined;
 
-  const evaluateTracked = (state: S): { node: TrackNode; result: R; proxyable: boolean } => {
+  const evaluateTracked = (
+    state: S
+  ): { node: TrackNode; nodes?: WeakMap<object, TrackNode>; result: R; proxyable: boolean } => {
     if (!isPlainObjectOrArray(state)) {
       return { node: {}, result: selector(state), proxyable: false };
     }
 
-    const origToProxy = new WeakMap<object, { proxy: object; node: TrackNode }>();
+    const origToProxy = new WeakMap<object, Tracked>();
     const origToNode = new WeakMap<object, TrackNode>();
     const proxyToOrig = new WeakMap<object, object>();
     const rawObjects = new WeakSet<object>();
     let tracking = true;
 
-    const wrap = (orig: object): { proxy: object; node: TrackNode } => {
+    const wrap = (orig: object): Tracked => {
       const existing = origToProxy.get(orig);
       if (existing) return existing;
 
       rawObjects.add(orig);
-      const node: TrackNode = {};
+      const node: TrackNode = { isArray: Array.isArray(orig) };
+      // A read after the selector returned means the proxy left it unseen (a closure, a getter, a
+      // private field): from now on only the very same object counts as unchanged.
+      const escaped = (): void => {
+        node.compareRef = true;
+      };
       // `isExtensible` is O(1) and, unlike `isFrozen`/`isSealed`, never enumerates keys (which
       // would also trip the top-level tracking proxy of `useSmartSelector`).
       const lazy = !Object.isExtensible(orig);
@@ -317,7 +401,10 @@ export function createProxySelector<S, R>(
         get(t, prop, receiver) {
           const exists = Reflect.has(orig, prop);
           const value = Reflect.get(orig, prop, receiver);
-          if (!tracking) return value;
+          if (!tracking) {
+            escaped();
+            return value;
+          }
 
           const targetDesc = Object.getOwnPropertyDescriptor(t, prop);
           const canWrapProp =
@@ -329,11 +416,15 @@ export function createProxySelector<S, R>(
           if (exists && isPlainObjectOrArray(value) && canWrapProp) {
             const wrappedChild = wrap(value);
             if (!prevRec || !Object.is(prevRec.value, value) || prevRec.child !== wrappedChild.node) {
+              if (wrappedChild.placed) wrappedChild.node.shared = true;
+              wrappedChild.placed = true;
               node.props.set(prop, { exists, value, child: wrappedChild.node });
             }
             return wrappedChild.proxy;
           }
 
+          // Values from the state never hold proxies: no need to scan them in the result.
+          if (typeof value === 'object' && value !== null) rawObjects.add(value);
           node.props.set(prop, { exists, value });
           return value;
         },
@@ -342,7 +433,7 @@ export function createProxySelector<S, R>(
           if (tracking) {
             if (!node.hasProps) node.hasProps = new Map<PropertyKey, boolean>();
             node.hasProps.set(prop, result);
-          }
+          } else escaped();
           // The lazy shadow is extensible and only holds configurable keys (plus an array's
           // `length`, which `orig` also has), so reporting `orig`'s answer keeps invariants valid.
           return result;
@@ -351,7 +442,7 @@ export function createProxySelector<S, R>(
           const keys = Reflect.ownKeys(lazy ? orig : t);
           if (tracking) {
             node.ownKeys = keys.slice();
-          }
+          } else escaped();
           return keys;
         },
         getOwnPropertyDescriptor(t, prop) {
@@ -394,7 +485,7 @@ export function createProxySelector<S, R>(
                     isAccessor: false
                   }
             );
-          }
+          } else escaped();
           return desc;
         },
         getPrototypeOf(t) {
@@ -402,7 +493,7 @@ export function createProxySelector<S, R>(
           if (tracking) {
             node.hasProto = true;
             node.proto = proto;
-          }
+          } else escaped();
           return proto;
         },
         set(_t, prop) {
@@ -413,10 +504,18 @@ export function createProxySelector<S, R>(
         },
         defineProperty(_t, prop) {
           throw readOnlyError('define', prop);
+        },
+        // Without these two, `Object.freeze(s.x)` / `Object.setPrototypeOf(s.x, ...)` would reach
+        // the state object itself.
+        preventExtensions() {
+          throw readOnlyError('freeze, seal or prevent extensions of an object');
+        },
+        setPrototypeOf() {
+          throw readOnlyError('set the prototype of an object');
         }
       });
 
-      const entry = { proxy, node };
+      const entry: Tracked = { proxy, node, placed: false };
       origToProxy.set(orig, entry);
       origToNode.set(orig, node);
       proxyToOrig.set(proxy, orig);
@@ -431,10 +530,8 @@ export function createProxySelector<S, R>(
       tracking = false;
     }
 
-    const result = containsProxy(rawResult, proxyToOrig, rawObjects, new WeakSet())
-      ? unwrapResult(rawResult, proxyToOrig, origToNode, rawObjects, new WeakMap())
-      : rawResult;
-    return { node: root.node, result, proxyable: true };
+    const result = unwrapResult(rawResult, proxyToOrig, origToNode, rawObjects, new WeakMap());
+    return { node: root.node, nodes: origToNode, result, proxyable: true };
   };
 
   const proxySelector = ((state: S): R => {
@@ -450,20 +547,20 @@ export function createProxySelector<S, R>(
         if (
           lastWeakRecord &&
           !lastWeakRecord.node.compareRef &&
-          isNodeUnchanged(lastWeakRecord.node, state, new Map(), true)
+          isNodeUnchanged(lastWeakRecord.node, state, lastWeakRecord.nodes, new Map(), true)
         ) {
           hits++;
           weakCache.set(obj, lastWeakRecord.result);
           return lastWeakRecord.result;
         }
         misses++;
-        const { node, result } = evaluateTracked(state);
+        const { node, nodes, result } = evaluateTracked(state);
         const settled =
           lastWeakRecord && equalityFn(lastWeakRecord.result, result)
             ? lastWeakRecord.result
             : result;
         weakCache.set(obj, settled);
-        lastWeakRecord = { rootProxyable: true, node, result: settled };
+        lastWeakRecord = { rootProxyable: true, node, nodes, result: settled };
         return settled;
       }
 
@@ -512,7 +609,7 @@ export function createProxySelector<S, R>(
       const entry = lruEntries[i];
       const matched =
         Object.is(entry.root, state) ||
-        (proxyable && entry.rootProxyable && isNodeUnchanged(entry.node, state, new Map(), true));
+        (proxyable && entry.rootProxyable && isNodeUnchanged(entry.node, state, entry.nodes, new Map(), true));
       if (matched) {
         hits++;
         if (i !== lruEntries.length - 1) {
@@ -531,6 +628,7 @@ export function createProxySelector<S, R>(
       root: state,
       rootProxyable: evaluated.proxyable,
       node: evaluated.node,
+      nodes: evaluated.nodes,
       result: settled
     });
     if (lruEntries.length > maxSize) {

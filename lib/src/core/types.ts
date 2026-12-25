@@ -24,6 +24,8 @@ export interface InternalLensMetrics {
   totalDispatches: number;
   noopDispatches: number;
   sliceDirtyCounts: Map<SliceKey, number>;
+  /** State the slice versions currently describe. */
+  trackedState?: unknown;
 }
 
 /**

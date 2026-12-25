@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { ReactReduxContext, type ReactReduxContextValue } from 'react-redux';
-import { ROOT_KEY, sliceVersion, type LensMeta, type StoreWithLens } from '../core/types';
+import { ROOT_KEY, lensMetricsRegistry, sliceVersion, type LensMeta, type StoreWithLens } from '../core/types';
 import { isPlainObjectOrArray, shallowEqual as defaultShallow } from '../core/shallow';
 import { isDevEnv } from '../core/env';
 import { TROUBLESHOOTING_URL, describeFn } from '../core/docs';
@@ -87,42 +87,46 @@ function unwrapRootProxy<T>(result: T, proxy: object, state: unknown): T {
   }
 }
 
+interface Reads {
+  slices: string[];
+  /** Depends on the whole state. Can become `true` later, see `track` in `evaluateAndTrackSlices`. */
+  wholeState: boolean;
+}
+
 function evaluateAndTrackSlices<S, TSelected>(
   state: S,
   selector: (s: S) => TSelected
-): { result: TSelected; slices: string[] } {
+): { result: TSelected; reads: Reads } {
   if (!isPlainObjectOrArray(state)) {
-    return { result: selector(state), slices: [ROOT_KEY] };
+    return { result: selector(state), reads: { slices: [ROOT_KEY], wholeState: true } };
   }
   const accessed = new Set<string>();
+  const reads: Reads = { slices: [], wholeState: false };
   let tracking = true;
-  let wholeState = false;
+  // A read after the selector returned means the proxy left it (nested in the result, or in a
+  // closure). Any slice may be read that way, so the value then depends on the whole state.
+  const track = (prop: string | symbol): void => {
+    if (tracking && typeof prop === 'string') accessed.add(prop);
+    else reads.wholeState = true;
+  };
   const target = state as Record<string | symbol, unknown>;
   const proxy = new Proxy(target, {
     get(t, prop, receiver) {
-      if (tracking) {
-        if (typeof prop === 'string') accessed.add(prop);
-        else wholeState = true;
-      }
+      if (tracking && typeof prop === 'string') accessed.add(prop);
+      else reads.wholeState = true;
       return Reflect.get(t, prop, receiver);
     },
     has(t, prop) {
-      if (tracking) {
-        if (typeof prop === 'string') accessed.add(prop);
-        else wholeState = true;
-      }
+      track(prop);
       return Reflect.has(t, prop);
     },
     ownKeys(t) {
       // Enumerating keys (Object.keys, spread, for..in) depends on the whole state shape.
-      if (tracking) wholeState = true;
+      reads.wholeState = true;
       return Reflect.ownKeys(t);
     },
     getOwnPropertyDescriptor(t, prop) {
-      if (tracking) {
-        if (typeof prop === 'string') accessed.add(prop);
-        else wholeState = true;
-      }
+      track(prop);
       return Reflect.getOwnPropertyDescriptor(t, prop);
     }
   });
@@ -133,10 +137,12 @@ function evaluateAndTrackSlices<S, TSelected>(
     tracking = false;
   }
   // Never leak the tracking proxy to callers (e.g. `s => s`, `s => [s]`, `s => ({ root: s })`).
-  result = unwrapRootProxy(result, proxy, state);
-  if (wholeState) accessed.add(ROOT_KEY);
-  const slices = accessed.size > 0 ? Array.from(accessed) : [ROOT_KEY];
-  return { result, slices };
+  const unwrapped = unwrapRootProxy(result, proxy, state);
+  // The state itself is (part of) the result: every slice matters, not only those that were read.
+  if (!Object.is(unwrapped, result) || accessed.size === 0) reads.wholeState = true;
+  reads.slices = Array.from(accessed);
+  if (reads.wholeState) reads.slices.push(ROOT_KEY);
+  return { result: unwrapped, reads };
 }
 
 function readVersions(lens: LensMeta, slices: string[]): number[] {
@@ -145,10 +151,10 @@ function readVersions(lens: LensMeta, slices: string[]): number[] {
   return out;
 }
 
-function versionsMatch(a: number[], b: number[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < b.length; i++) {
-    if (a[i] !== b[i]) return false;
+function isCurrent({ reads, versions, rootVersion }: NonNullable<Memo<any, any>['lens']>, lens: LensMeta): boolean {
+  if (reads.wholeState) return rootVersion === sliceVersion(lens, ROOT_KEY);
+  for (let i = 0; i < versions.length; i++) {
+    if (versions[i] !== sliceVersion(lens, reads.slices[i])) return false;
   }
   return true;
 }
@@ -156,8 +162,8 @@ function versionsMatch(a: number[], b: number[]): boolean {
 interface Memo<S, TSelected> {
   sel: TSelected;
   state: S;
-  slices: string[];
-  versions: number[];
+  /** Slice versions `sel` was computed from; absent when it is only valid for this exact `state`. */
+  lens?: { reads: Reads; versions: number[]; rootVersion: number };
 }
 
 interface Committed<S, TSelected> {
@@ -227,7 +233,9 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
   // `getSnapshot` is a pure function of (store, state, slice versions, selector, slice hint):
   // its memo lives in the closure, so renders that React discards never mutate shared refs.
   const { getSnapshot, getServerSnapshot, getMemo } = React.useMemo(() => {
-    const lensStore = store as unknown as StoreWithLens<S>;
+    const lens = (store as unknown as StoreWithLens<S>).__lens;
+    // `undefined` when the enhancer comes from another copy of this package.
+    const tracker = lens && lensMetricsRegistry.get(lens);
     const fixedSlices = explicitSliceKey === undefined ? undefined : explicitSlices!;
     const committed = committedRef.current;
     const sameStore = committed.hasValue && committed.store === store;
@@ -275,14 +283,12 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
 
     const snapshot = (): TSelected => {
       const state = store.getState();
-      const lens = lensStore.__lens;
-
-      if (lens) {
-        if (memo && versionsMatch(memo.versions, readVersions(lens, memo.slices))) {
-          return memo.sel;
-        }
+      // The versions say nothing about `state` when an enhancer around `applyLensEnhancer` maps
+      // `getState()` to something else than the inner store holds.
+      if (lens && (!tracker || Object.is(tracker.trackedState, state))) {
+        if (memo?.lens && isCurrent(memo.lens, lens)) return memo.sel;
         let next: TSelected;
-        let slices: string[];
+        let reads: Reads;
         if (fixedSlices) {
           if (
             sliceCheck !== 'never' &&
@@ -292,7 +298,7 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
             sliceCheckedRef.current = true;
             const tracked = evaluateAndTrackSlices<S, TSelected>(state, selector);
             next = tracked.result;
-            const missing = missingSlices(tracked.slices, fixedSlices);
+            const missing = missingSlices(tracked.reads.slices, fixedSlices);
             if (missing.length > 0) {
               console.warn(
                 `[react-lens-cache] useSmartSelector${describeFn(selector)}: the selector read ${missing
@@ -307,24 +313,28 @@ function useSmartSelectorImpl<S = any, TSelected = any>(
           } else {
             next = selector(state);
           }
-          slices = fixedSlices;
+          reads = { slices: fixedSlices, wholeState: false };
         } else {
           const tracked = evaluateAndTrackSlices<S, TSelected>(state, selector);
           next = tracked.result;
-          slices = tracked.slices;
+          reads = tracked.reads;
         }
         checkStability(state, next);
         const sel = settle(next);
-        memo = { sel, state, slices, versions: readVersions(lens, slices) };
+        memo = {
+          sel,
+          state,
+          lens: { reads, versions: readVersions(lens, reads.slices), rootVersion: sliceVersion(lens, ROOT_KEY) }
+        };
         return sel;
       }
 
-      // Fallback when store does not have applyLensEnhancer installed
+      // Without (usable) versions, cache by state reference like `useSelector`.
       if (memo && Object.is(memo.state, state)) return memo.sel;
       const next = selector(state);
       checkStability(state, next);
       const sel = settle(next);
-      memo = { sel, state, slices: [], versions: [] };
+      memo = { sel, state };
       return sel;
     };
 

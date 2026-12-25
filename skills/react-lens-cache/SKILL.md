@@ -1,18 +1,20 @@
 ---
 name: react-lens-cache
-description: Use react-lens-cache (npm name; GitHub repo redux-lens-cache) to eliminate wasted Redux/RTK selector executions and re-renders with slice-version tracking, deep proxy memoization for AI streaming state, WeakMap/LRU caching, normalized entity lenses, SSR serverState support, and dispatch telemetry.
+description: How to use the npm package react-lens-cache with Redux or Redux Toolkit. Use when a project already depends on react-lens-cache, or when expensive useSelector selectors run on dispatches to unrelated slices and Reselect alone does not solve it.
 ---
 
 # react-lens-cache Skill
 
-Use this skill when integrating, optimizing, debugging, or migrating Redux / Redux Toolkit + React 18/19 applications with `react-lens-cache`.
+`react-lens-cache` replaces react-redux `useSelector` with a hook that runs a selector only when a slice it reads has changed. It needs `applyRTKLensEnhancer()` on the store.
+
+Do not add it to apps whose selectors only read properties: checking a slice version costs at least as much as running them. If the app only needs memoized selectors, Reselect (part of Redux Toolkit) is enough.
 
 ## When to Use Which API
 
 | Scenario | Recommended API |
 | --- | --- |
-| Skip component re-renders on unrelated top-level slices | `applyRTKLensEnhancer()` + `useSmartSelector(sel, { slice })` (or omit `slice` for auto-tracking) |
-| High-frequency AI streaming / sibling mutations inside the same slice | `createProxySelector(sel, { memoize: 'weakmap' \| 'lru' })` (optionally composed with `useSmartSelector`) |
+| Skip selectors when unrelated top-level slices change | `applyRTKLensEnhancer()` + `useSmartSelector(sel, { slice })` (or omit `slice` for auto-tracking) |
+| A busy field (e.g. a streaming buffer) next to the data you need in the same slice | `createProxySelector(sel, { memoize: 'weakmap' \| 'lru' })` (optionally composed with `useSmartSelector`) |
 | Parameterized derived selectors with object args (Reselect v5 style) | `createSmartSelector(fn, { memoize: 'weakmap' })` |
 | Parameterized selectors with bounded memory, TTL, or eviction hooks | `createSmartSelector(fn, { cacheSize, ttl, onEvict })` |
 | RTK `createEntityAdapter` normalized `{ ids, entities }` slices | `createEntityLens.withTypes<RootState>()('slice', { maxSize })` (or `createEntityLens<RootState, Entity, 'slice'>('slice')`) |
@@ -41,7 +43,7 @@ export type RootState = ReturnType<typeof store.getState>;
 export const useAppSmartSelector = createTypedSmartSelectorHook<RootState>();
 ```
 
-### 2. AI streaming state with `createProxySelector`
+### 2. Busy field in the same slice: `createProxySelector`
 
 ```ts
 import { createProxySelector } from 'react-lens-cache';
@@ -53,7 +55,7 @@ const selectThreadTitle = createProxySelector(
 );
 ```
 
-### 3. GC-friendly WeakMap selector with `createSmartSelector`
+### 3. Selector with arguments: `createSmartSelector`
 
 ```ts
 import { createSmartSelector } from 'react-lens-cache';
@@ -77,7 +79,7 @@ const metrics = getLensMetrics(store);
 
 - When passing `slice`, list **every** top-level slice the selector reads, or the component misses updates. In development a `[react-lens-cache] useSmartSelector: the selector read ...` warning points this out (`sliceCheck`). If unsure, omit `slice`.
 - Never mutate state inside `createProxySelector` (`s.items.sort()` throws); copy first.
-
+- Return plain data from `createProxySelector` (values, objects, arrays, `Map`, `Set`), not functions or class instances that hold state.
 - Do not call `entityLens.selectWhere(...)` inline during render without hoisting or `useMemo` (unlike `selectById(id)` and `selectMany(ids)`, `selectWhere` does not cache the selector function itself).
 - Do not rely on `cacheSize` / `getStats().size` in `'weakmap'` mode — WeakMap entries are non-enumerable, so `size` reports `0`.
 - Do not expect `onEvict` `'cleared'` callbacks in `'weakmap'` mode.

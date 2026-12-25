@@ -1,6 +1,24 @@
 # Changelog
 
-## [Unreleased]
+## [1.6.7] - 2026-12-25
+
+### Security
+- **`createProxySelector` returned stale objects when the selector built a `Map`, a `Set` or a class instance from state objects**, e.g. `s => new Map(s.items.map(i => [i.id, i]))`. Only the fields read while building it were compared, so an item with the same `id` and a new `name` was missed. In server rendering, a selector at module level could return the objects of an earlier request this way. If you render such selectors on a server, update.
+
+### Fixed
+- **`useSmartSelector` without `slice` missed updates when the selector returned the whole state after reading a slice**, e.g. `s => (s.user.ready ? s : null)` or `s => ({ name: s.user.name, state: s })`.
+- `useSmartSelector` did not update when an enhancer around `applyLensEnhancer` mapped `getState()` to another object. It now runs on every state change in that case.
+- `createProxySelector` missed a change in `s.a === s.b` when the fields it had read stayed equal, and an array replaced by an object with the same items.
+- `createProxySelector` dropped symbol keys from results that contain state objects, and copied state objects read out of a `Map` or `Set`.
+- `Object.preventExtensions`, `Object.freeze` and `Object.setPrototypeOf` on a state object inside `createProxySelector` could change the state. They now throw the read-only error.
+
+### Changed
+- State objects inside `Map`s and `Set`s returned from `createProxySelector` are now the original objects instead of read-only proxies.
+- `createProxySelector` recomputes in a few more cases, for example when a list it read is reordered.
+- With a `slice` hint, returning the whole state now triggers the development warning about unlisted slices.
+
+### Documentation
+- Shorter README. It and the guide now say when the package does not make an app faster, with measurements.
 
 ## [1.6.6] - 2026-12-25
 

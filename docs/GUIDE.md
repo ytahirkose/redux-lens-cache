@@ -1,6 +1,6 @@
 # react-lens-cache Full Guide
 
-> Fine-grained, slice-aware Redux & Redux Toolkit selectors: per-slice versions, proxy-tracked memoization, entity lenses and React 18/19 `useSyncExternalStore` support (SSR + `serverState`). npm package: `react-lens-cache` (repository: `redux-lens-cache`).
+> All options, recipes and limits of `react-lens-cache`. The npm package is `react-lens-cache`; the repository is `redux-lens-cache`.
 
 - **[Live Interactive Demo →](https://ytahirkose.github.io/redux-lens-cache/)**
 - **[Package README →](https://github.com/ytahirkose/redux-lens-cache/blob/main/lib/README.md)**
@@ -9,9 +9,9 @@
 
 ## Why `react-lens-cache`?
 
-In standard React Redux apps, every `store.dispatch()` notifies every mounted `useSelector` subscriber, so every selector runs on every dispatch, including selectors for unrelated slices. react-redux then skips the re-render when the selected value is unchanged (`Object.is`), so the cost is selector execution, plus re-renders for selectors that build new objects/arrays.
+In a React Redux app every `store.dispatch()` notifies every mounted `useSelector`, so every selector runs, including those for unrelated slices. react-redux then skips the re-render when the selected value is unchanged (`Object.is`). What remains is the cost of running the selectors, plus re-renders for selectors that build new objects or arrays.
 
-`react-lens-cache` wraps your reducer with `applyLensEnhancer()` (`applyRTKLensEnhancer()`) to synchronously track per-slice version numbers during state reduction. `useSmartSelector()` checks only the slice versions that your selector actually reads (either via `{ slice }` hint or production-safe automatic Proxy access tracking).
+`applyLensEnhancer()` (also exported as `applyRTKLensEnhancer()`) wraps your reducer and keeps a version number for each top-level slice. `useSmartSelector()` compares the versions of the slices your selector reads and runs the selector only if one of them moved. You can name those slices with `slice`, or let the hook find them with a Proxy.
 
 ---
 
@@ -71,6 +71,19 @@ selectors and with how expensive they are (filtering, sorting, deriving objects)
 derive new objects/arrays also re-render on every dispatch with `useSelector` unless memoized;
 `useSmartSelector` does not even run them when their slices did not change.
 
+Fewer selector runs do not always mean less time, because comparing versions is not free. One
+measurement (React 19.3.1 production build, Node 24, Apple silicon; your numbers will differ), per
+dispatch to an unrelated slice:
+
+| Mounted selectors | `useSelector` | `useSmartSelector` |
+|-------------------|--------------:|-------------------:|
+| 1,000 that read one property | about 35 µs | about 50 µs |
+| 100 that each filter 1,000 items | about 95 µs | about 5 µs |
+
+The enhancer itself adds about 0.5 µs per state change with 5 slices and about 4 µs with 50.
+When the selector's own slice changes, `useSmartSelector` does a little more work than `useSelector`;
+pass `slice` to avoid the tracking Proxy there.
+
 ---
 
 ## Installation
@@ -106,6 +119,8 @@ export const store = configureStore({
 
 export type RootState = ReturnType<typeof store.getState>;
 ```
+
+With Redux Toolkit 1.9, `enhancers` receives an array instead: `enhancers: (defaults) => [...defaults, applyRTKLensEnhancer()]`.
 
 For plain Redux (`legacy_createStore`), use `applyLensEnhancer()`:
 
@@ -520,7 +535,7 @@ Runs `work` inside `React.startTransition`. `work` is a callback `(dispatch) => 
 
 ### `createProxySelector(selector, options?)`
 
-Creates a deep read-only Proxy-tracked selector (`proxy-memoize` parity) that records only the nested properties accessed during execution — ideal for high-frequency AI streaming UIs where unrelated sibling fields mutate inside the same slice.
+Creates a memoized selector that records the nested properties it reads, in the style of `proxy-memoize`. The result is reused until one of those properties changes. Use it when a frequently changing field sits in the same slice as the data you need, for example a streaming buffer next to a message list.
 
 | Option / Member | Type | Description |
 |-----------------|------|-------------|
@@ -531,16 +546,22 @@ Creates a deep read-only Proxy-tracked selector (`proxy-memoize` parity) that re
 | `.clearCache()` | `() => void` | Clears cached entries and resets hit/miss counters |
 
 State is read-only inside the selector: mutating it (`s.items.sort()`, `delete s.x`) throws a descriptive
-`TypeError`, so copy first (`[...s.items].sort()`). Values that leave the selector are unwrapped to the
-original objects. Proxies nested inside `Map`/`Set`/class instances you construct, or returned through
-getters, are not unwrapped, so return plain objects and arrays, or IDs.
+`TypeError`, so copy first (`[...s.items].sort()`). State objects in the result are the original
+objects, also inside plain objects, arrays, `Map`s and `Set`s that the selector builds.
+
+Avoid returning functions or class instances that keep state objects. They hold a read-only view instead
+of the original. The cache notices such a view when you read it, but not before, so a result nobody has
+read yet can be reused for a newer state. This matters most on a server, where a selector at module level
+is shared by all requests.
 
 Inside the selector, tracked objects are proxies: comparisons with references from *outside* the
 selector do not match (`s.items.indexOf(rawItem)` is `-1`, `s.items.find(...) === rawItem` is `false`,
 `s.items.includes(rawItem)` is `false`). Compare IDs instead. Comparing two values that both come from
-the state (`s.selected === s.items[0]`) gives the right answer, but the comparison itself is not tracked:
-if `s.selected` later points to another object whose fields *read by the selector* are equal, the cached
-result is reused. Compare IDs (`s.selected.id === item.id`) so that the change is seen.
+the state (`s.selected === s.items[0]`) works.
+
+Tracking has a price: the first run wraps every object it reads. Reading one field from each of 5,000
+items took about 3 to 4 ms in our measurement, against 0.05 ms for the plain selector. When the result
+depends on a whole list that changes often, use `createSmartSelector` or Reselect on that list.
 
 Frozen or sealed state (Immer/RTK) is wrapped lazily: reading one entry of a large frozen dictionary
 does not copy the dictionary.
@@ -593,9 +614,13 @@ Dev warnings and errors from `react-lens-cache` link here.
   never produce) is not picked up. `sliceCheck` and `stabilityCheck` cannot detect this either.
 - Auto-tracking (`useSmartSelector` without `slice`) passes a tracking proxy as the state. It is replaced
   with the real state when the selector returns it, or holds it directly in an extensible plain
-  array/object with at most 64 items/keys. It still reaches the result (and is not `===`
-  `store.getState()`) when nested deeper (`{ deep: { root: s } }`), inside a frozen or larger
-  array/object, or inside a `Map`/`Set`/class instance. Return the slices you need instead of the root.
+  array/object with at most 64 items/keys; the value then updates on every state change. When it is
+  nested deeper (`{ deep: { root: s } }`), in a frozen or larger container, in a `Map`/`Set`/class
+  instance or in a function, the proxy stays in the result, and the value starts to depend on the whole
+  state once something is read through it. Return the slices you need instead of the root.
+- An enhancer composed around `applyLensEnhancer` that maps `getState()` to another object makes the
+  slice versions unusable. `useSmartSelector` then falls back to running on every state change. Put
+  `applyLensEnhancer` outermost (first in `compose`) to keep the benefit.
 - `applyLensEnhancer` keeps a version (and a `getLensMetrics` dirty count) for every top-level key it has
   ever seen, including keys that were removed, so that removals always reach selectors. With
   `combineReducers` / `configureStore` / `combineSlices` the key set is small and fixed. A root reducer
@@ -633,4 +658,4 @@ Dev warnings and errors from `react-lens-cache` link here.
 
 ## License
 
-MIT © [Yasar Tahir Kose](https://github.com/ytahirkose)
+MIT © [Yaşar Tahir Köse](https://github.com/ytahirkose)

@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `1.6.x` | Yes (latest: 1.6.6) |
+| `1.6.x` | Yes (latest: 1.6.7) |
 | `1.5.x` | Security fixes only |
 | `< 1.5` | No        |
 
@@ -15,7 +15,9 @@ https://github.com/ytahirkose/redux-lens-cache/security/advisories/new
 
 Or email the maintainer at `ytahirkose@gmail.com`.
 
-Please include a minimal reproduction, affected version, and impact summary. Do not open a public issue for unpatched security vulnerabilities.
+Please include a minimal reproduction, the affected version and the impact. Do not open a public issue for an unpatched vulnerability.
+
+This project has one maintainer. Expect a first answer within a week.
 
 ## Node.js support policy
 
@@ -35,9 +37,10 @@ pinned by commit SHA, and dependency updates wait 7 days (Dependabot cooldown, p
 
 ## Security Model & Guarantees
 
-- **Zero runtime dependencies:** Reduces supply-chain attack surface to zero third-party runtime packages.
-- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. `pnpm audit` reports no known vulnerabilities as of 1.6.3. CI checks the package with `publint` and `@arethetypeswrong/cli`, smoke-tests the built package on Node 18, and tests the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8).
-- **No network, filesystem, eval, or dynamic code execution:** Pure in-memory selector caching and React/Redux state tracking.
+- **No runtime dependencies.** Installing the package adds no third-party code and runs no install scripts.
+- **Reproducible builds:** `pnpm-lock.yaml` is committed and CI and the demo deploy install with `--frozen-lockfile`. CI runs `pnpm audit`. CI checks the package with `publint` and `@arethetypeswrong/cli`, smoke-tests the built package on Node 18, and tests the oldest supported peers (redux 4, RTK 1.9, React 18, react-redux 8).
+- **No network or filesystem access, no `eval`, no telemetry.** The package works under a strict Content Security Policy and with Trusted Types. `getLensMetrics` only counts in memory.
+- **Caches on a server:** selectors created at module level are shared by all requests of a process. Results are looked up by the state or arguments they were computed from, so one request does not see another's data, with two exceptions you control: a custom `key` in `createSmartSelector` must include everything that differs between users, and `createProxySelector` must not return functions or class instances that hold state. Up to and including 1.6.6, a `createProxySelector` that returned a `Map` or `Set` of state objects could serve the objects of an earlier request; see the changelog.
 - **Prototype pollution defenses:**
   - `createEntityLens` uses `Object.prototype.hasOwnProperty.call` on both slice lookup and entity ID lookup, preventing phantom hits for `toString`, `constructor`, or `__proto__`.
   - `diffTopLevel` and `applyLensEnhancer({ paths })` compare own properties only via `Object.prototype.hasOwnProperty.call`.

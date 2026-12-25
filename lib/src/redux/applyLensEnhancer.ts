@@ -83,9 +83,8 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
 
       let ready = false;
 
-      // State the versions describe. Redux DevTools serves other states without running the reducer
-      // (time travel, import), see `getState` below.
-      let trackedState: unknown;
+      // `metrics.trackedState` is the state the versions describe. Redux DevTools serves other states
+      // without running the reducer (time travel, import), see `getState` below.
 
       const recordChange = (prev: unknown, next: unknown): string[] => {
         meta.version++;
@@ -102,8 +101,8 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
       const wrapReducer = <P>(targetReducer: Reducer<S, A, P>): Reducer<S, A, P> => {
         return (state: S | P | undefined, action: A): S => {
           const nextState = targetReducer(state, action);
-          const prevTracked = trackedState;
-          trackedState = nextState;
+          const prevTracked = metrics.trackedState;
+          metrics.trackedState = nextState;
           if (!ready) return nextState;
           metrics.totalDispatches++;
           // Compared with the state last served, not with `state`: DevTools continues from another
@@ -131,9 +130,9 @@ export function applyLensEnhancer(opts: LensEnhancerOptions = {}): StoreEnhancer
       const baseGetState = store.getState;
       store.getState = () => {
         const state = baseGetState();
-        if (!Object.is(state, trackedState)) {
-          const prev = trackedState;
-          trackedState = state;
+        if (!Object.is(state, metrics.trackedState)) {
+          const prev = metrics.trackedState;
+          metrics.trackedState = state;
           recordChange(prev, state);
         }
         return state;
