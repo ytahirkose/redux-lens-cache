@@ -89,7 +89,7 @@
     "react-dom": "^19.1.1",
     "react-redux": "^9.2.0",
     "redux": "^5.0.1",
-    "tsup": "^8.5.1",
+    "tsup": "^9.0.0",
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.76.0",
     "vitest": "^4.1.12"
